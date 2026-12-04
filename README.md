@@ -49,6 +49,7 @@ cm --help
 | --- | --- |
 | 默认进入 T3 | `npm start`；源码环境中的 `cm` 也直接启动 T3 |
 | 透明传递上游命令 | `cm t3 ...`，保留 T3 的输入输出和退出状态 |
+| 按需打开 CAO 协作组 | 源码目录中的 [CAO 蜂群插件](plugins/cao-swarm/README.md)，支持 T3 项目动作和 MCP Apps 宿主 |
 | 核验已经产生的结果 | [`cm verify`](docs/verify.md)，不重复调用 Agent |
 | 找回真正缺失的历史依据 | 宿主直接使用 [TraceMesh 独立插件](https://github.com/qiaoqiao2521/AgentTraceMesh/blob/main/docs/memory-plugin.md)，项目约束按 SpecMesh 回源 |
 | 独立外部脚本仍需执行与验收 | [`cm run`](docs/run.md)，保留为兼容入口 |

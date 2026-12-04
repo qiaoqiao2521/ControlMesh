@@ -1,0 +1,6 @@
+{
+  "name": "controlmesh-cao-swarm",
+  "displayName": "ControlMesh CAO 蜂群",
+  "version": "0.1.0",
+  "description": "用本机 CAO 创建协作组，查看成员终端并发送任务。"
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "controlmesh-cao-swarm": {
+      "command": "uv",
+      "args": ["run", "--no-project", "--script", "${PLUGIN_ROOT}/server.py"]
+    }
+  }
+}

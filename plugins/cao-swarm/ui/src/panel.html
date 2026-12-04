@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAO 蜂群</title>
+  <style>
+    :root { color-scheme: dark light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto; max-width: 64rem; padding: 1rem;
+      background: var(--color-background-primary, #121820);
+      color: var(--color-text-primary, #e4ebf3);
+      font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+    }
+    main, form, .field { display: grid; gap: .65rem; }
+    main { gap: 1rem; }
+    section, header {
+      border: 1px solid var(--color-border-primary, #364451);
+      background: var(--color-background-secondary, #1a232d);
+      border-radius: .65rem; padding: 1rem;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 1.15rem; }
+    h2, h3 { font-size: 1rem; }
+    .row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+    .row.spread { justify-content: space-between; }
+    .fields { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+    input:not([type=checkbox]), select, textarea, button {
+      border: 1px solid var(--color-border-primary, #485868);
+      border-radius: .35rem; padding: .4rem .6rem; font: inherit;
+      background: var(--color-background-primary, #121820);
+      color: var(--color-text-primary, #e4ebf3);
+    }
+    input:not([type=checkbox]), select, textarea { width: 100%; min-width: 0; }
+    textarea { min-height: 4rem; resize: vertical; }
+    button { cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--color-ring-info, #70bcfa); outline-offset: 2px;
+    }
+    .primary { background: #2469a1; border-color: #317eb8; color: #fff; }
+    .danger, #feedback[data-error=true] { color: var(--color-text-danger, #ffaaaa); }
+    .muted { color: var(--color-text-secondary, #aabaca); }
+    .session, .terminal { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid var(--color-border-primary, #364451); }
+    .send { flex: 1 1 13rem; display: block; }
+    .terminal .row + .row { margin-top: .55rem; }
+    pre { max-height: 16rem; overflow: auto; background: var(--color-background-primary, #121820); padding: .65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #members { margin: 0; padding-left: 1.4rem; }
+    #members button { margin-left: .5rem; }
+    #team [type=submit] { justify-self: start; }
+    #feedback:empty { display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <header class="row spread">
+    <div><h1>CAO 蜂群</h1><p id="health" class="muted" role="status">正在连接 CAO</p></div>
+    <div class="row">
+      <button id="open-web" type="button" hidden>打开 Web 控制台</button>
+      <button id="refresh" type="button">刷新</button>
+    </div>
+  </header>
+  <p id="feedback" role="status"></p>
+  <section aria-labelledby="team-title">
+    <form id="team">
+      <h2 id="team-title">启动协作组</h2>
+      <div class="fields">
+        <label class="field">工作目录<input id="directory" name="directory" required placeholder="/path/to/project"></label>
+        <label class="field">会话名称<input name="session" required placeholder="feature-review" maxlength="60"></label>
+      </div>
+      <div class="fields">
+        <label class="field">CAO Profile<select id="profiles" disabled><option value="">选择成员</option></select></label>
+        <div class="row"><button id="add" type="button" disabled>添加成员</button></div>
+      </div>
+      <ol id="members" aria-label="成员顺序"></ol>
+      <label><input type="checkbox" name="worktree" checked> 为每个成员创建 Git worktree</label>
+      <label class="field">初始任务（发给首位成员，可留空）<textarea name="task"></textarea></label>
+      <button id="launch" type="submit" class="primary" disabled>启动协作组</button>
+    </form>
+  </section>
+  <section aria-labelledby="sessions-title">
+    <h2 id="sessions-title">会话与终端</h2>
+    <div id="sessions" class="muted">正在读取会话</div>
+  </section>
+</main>
+<!--APP_SCRIPT-->
+</body>
+</html>

@@ -11,6 +11,11 @@
       "name": "Check T3 runtime",
       "command": "npm run check:t3",
       "icon": "test"
+    },
+    {
+      "name": "Open CAO Dashboard",
+      "command": "CAO_API_PORT=9889 python3 -B plugins/cao-swarm/cao_api.py",
+      "previewUrl": "http://127.0.0.1:9889/"
     }
   ]
 }
