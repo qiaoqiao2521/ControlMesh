@@ -13,5 +13,5 @@
     "check:t3": "node scripts/check_t3.mjs",
     "verify": "python3 -B -S -m controlmesh.verify"
   },
-  "dependencies": { "t3": "0.1.12" }
+  "dependencies": { "t3": "0.1.13" }
 }
