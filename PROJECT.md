@@ -31,3 +31,5 @@ T3 拥有会话、provider、任务、工作区、Git、权限和恢复。记忆
 ## Current
 
 实现与证据集中在 [本轮计划](plans/t3-primary-20261126/task_plan.md)、[发现](plans/t3-primary-20261126/findings.md) 与 [进度](plans/t3-primary-20261126/progress.md)。本轮已整合 main 的记忆归属迁移提交 `2c49512`；迁移范围与验收见 [TraceMesh 进度](https://github.com/qiaoqiao2521/AgentTraceMesh/blob/main/plans/memory-plugin-migration-20261126/progress.md)。T3 主体改造沿用这一边界。
+
+面向任意 Agent 的独立命令行接口与可装卸编排扩展见 [CAO CLI 插件化计划](plans/cao-cli-plugins/task_plan.md)。

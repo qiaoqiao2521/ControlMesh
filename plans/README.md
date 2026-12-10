@@ -2,6 +2,8 @@
 
 当前工作：[以 T3 Code 为主体](t3-primary-20261126/task_plan.md)，[实际验收与限制](t3-primary-20261126/progress.md)。
 
+[CAO CLI 插件化计划](cao-cli-plugins/task_plan.md)覆盖命令扩展、跨 Agent 接续任务和独立安装验收。接手时可查看[进度](cao-cli-plugins/progress.md)。
+
 记忆插件源码、维护与验收已迁至 TraceMesh，见 [迁移进度](https://github.com/qiaoqiao2521/AgentTraceMesh/blob/main/plans/memory-plugin-migration-20261126/progress.md)。
 
 普通小任务复用已有记录；需跨会话接续时按需记录目标、实际结果、未通过项和下一步。T3 保存运行状态，项目记录不复制另一套线程数据库。

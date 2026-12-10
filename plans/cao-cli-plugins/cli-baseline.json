@@ -1,0 +1,39 @@
+{
+  "observed_date": "2026-12-10",
+  "cao_version_output": "cao, version 2.5.5",
+  "external_shell_guide": "description: Operate CLI Agent Orchestrator (CAO) from outside it. Start agent sessions, delegate a task to a worker agent, check status and output, and shut down. Use when the user asks to use CAO or the cao CLI.",
+  "agent_help_excerpt": "like the MCP tools. `handoff` also works outside a CAO terminal; `assign` must run inside one.",
+  "help_flags": {
+    "handoff": [
+      "--message-file",
+      "--working-directory",
+      "--no-wait",
+      "--json"
+    ],
+    "status": [
+      "--json"
+    ],
+    "result": [
+      "--json"
+    ]
+  },
+  "host_package_validation": {
+    "command": "CAO_AGENT_PLUGINS_ENABLED=1 cao plugin validate ./agent-plugin/cao --json",
+    "exit_code": 0,
+    "name": "cao",
+    "version": "2.5.5",
+    "loadable": true,
+    "blocked_by_cao": false,
+    "mcp_present": true,
+    "findings": []
+  },
+  "source": {
+    "revision": "ab945817e8731a1f1e7e5806d99e3970d0d1a339",
+    "command_table_blob": "418ade9f6d44160a3e9bee90f9a3ee38cc0a652c",
+    "pyproject_blob": "a39ba7bd6cb95ee80937dd0ae806c9d0bffa65ef",
+    "entry_point_groups": [
+      "cao.deciders",
+      "cao.plugins"
+    ]
+  }
+}
