@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "controlmesh"
 version = "0.45.0"
-description = "Thin T3 Code integration and independent artifact verification."
+description = "CAO integration and independent artifact verification."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

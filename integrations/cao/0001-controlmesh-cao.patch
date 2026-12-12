@@ -1,0 +1,4403 @@
+diff --git a/docs/feature-map/README.md b/docs/feature-map/README.md
+index 8293b89225198ae46128ba9dcf2c570c1537a2b1..0322bf0a618be004132a33c82d8fe2706251793a 100644
+--- a/docs/feature-map/README.md
++++ b/docs/feature-map/README.md
+@@ -80,6 +80,7 @@ first, then sessions and delegation, then the rest, and finally an end-to-end jo
+ | 15 | decisions | `cao decisions` | to come |
+ | 16 | mcp-server-and-apps | `cao mcp-server` | to come |
+ | 17 | journeys | end-to-end paths across areas: launch, delegate, get the result back | to come |
++| 18 | command-extensions | Lazy CLI plugins, durable team handoff and revision checks | [command-extensions.md](command-extensions.md) |
+ 
+ ## Adding an entry
+ 
+diff --git a/docs/feature-map/command-extensions.md b/docs/feature-map/command-extensions.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1485160549f8dd0a84bcf8777edee57228ced7bf
+--- /dev/null
++++ b/docs/feature-map/command-extensions.md
+@@ -0,0 +1,51 @@
++# command-extensions
++
++## What exists
++
++`cao.commands` is a Python entry-point group. An installed package registers a
++Click command under its exact lowercase name and declares a compatible versioned
++`cli-agent-orchestrator` dependency. This is a trusted code interface, separate
++from service events and Agent Plugins. See [the sample package](../../extensions/hello/pyproject.toml)
++and [the optional strategy](../../extensions/cao-swarm/README.md).
++
++## How a user reaches it
++
++Install the extension in the same environment as this branch's `cao`.
++`cao --help` lists installed names without importing implementations. Only
++`cao <extension> ...` imports that command. Built-ins take precedence; duplicate
++extension names are rejected rather than picking whichever package installed last.
++
++## How to drive it
++
++Run from this checkout with uv, Git, tmux and the locked dependencies cached.
++The script builds actual wheels, runs two concurrent submitters, makes two
++independent worktrees, checks the initial terminal echo, reads the result over
++MCP, uninstalls the plugin and repeats a native handoff in another scratch server.
++
++```bash
++bash extensions/cao-swarm/examples/wheel-lifecycle.sh /tmp/cao-acceptance
++```
++
++Observed on Linux / Python 3.13, with deterministic workers:
++
++```text
++{"protocol_version":1,"result":"hello"}
++Duplicate callers: 1 session / 2 worktrees / 1 initial echo.
++R1 failure returned to developer, stale attempt blocked, R2 accepted.
++Host manifest and live MCP stdio read-back: PASS
++PASS: clean wheels, hello discovery and removal, swarm dispatch and removal, native handoff after removal.
++```
++
++## What usually lies
++
++- A listing is not an import or a compatibility check. Dispatch performs both
++  (`src/cli_agent_orchestrator/cli/command_extensions.py:24-79`).
++- Completion of a terminal is not acceptance. Even after a passing test,
++  configured reviewers can withhold it. Result retrieval rechecks the report
++  and artifacts (`extensions/cao-swarm/src/cao_swarm/engine.py:166-300`).
++- Peers sharing a session are not automatically discoverable. Only entitled
++  roles in the verified team receive a task-local group; no grants are added
++  (`extensions/cao-swarm/src/cao_swarm/native.py:147-192`).
++- The same request ID does not mean the first message has arrived. An uncertain
++  send is inspected, never blindly repeated
++  (`extensions/cao-swarm/src/cao_swarm/dispatch.py:129-212`).
+diff --git a/extensions/cao-swarm/README.md b/extensions/cao-swarm/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0504ebe777ba61bc12be7b2639d8f0919e0b706
+--- /dev/null
++++ b/extensions/cao-swarm/README.md
+@@ -0,0 +1,94 @@
++# cao-swarm 0.1.0｜用同一个任务号接回开发和验收
++
++这是一个独立 Python 包，不是一个新的模型 provider。发起者可以是脚本、任意有 shell 的 Agent 或兼容宿主。它们都在执行节点调用同一份 CLI/引擎，退出后不需要保留原始聊天。开发、测试、审查、视觉各自使用任务指定的 CAO 角色。人员、模型不固定，任务发起方也不是硬编码的“总监”。
++
++## 先装到同一个工具环境
++
++普通 CAO 2.5.5 发行版没有本分支的 `cao.commands` 扩展点。不要只给原版装 `cao-swarm` 然后期待出现新命令。Linux 示例（原 CAO 安装不动）：
++
++```bash
++# 在本分支仓库根目录；安装到新的隔离环境，已有离线缓存时可以加 --offline。
++uv venv .cao-demo
++uv pip install --python .cao-demo/bin/python . ./extensions/cao-swarm
++export PATH="$PWD/.cao-demo/bin:$PATH"
++cao --skill
++cao --help
++cao swarm --help
++```
++
++需同一系统账号或等效目录/服务权限、Python 3.11+、Git、tmux、CAO 本地服务和已安装的执行角色。正式派发要在正确的执行节点、CAO_HOME_DIR 和 API 端口下执行。CLI 使用 CAO 本机鉴权，不向远程主机转发本地令牌。节点名称默认 `local`；多节点使用各自稳定的 `CAO_SWARM_NODE`，在启动服务前和所有调用入口一致设置。节点名是命名空间，不是凭据，也不自动选择 SSH 主机。
++
++## 首轮：只从普通 shell 发起
++
++准备一个**已经有初始提交的独立 Git 仓库**。把 examples/task.json 的占位路径、角色和目标改为本节点真实值，验收命令须由操作者明确授权。命令必须是 argv 数组，不会由本插件拼成 shell 字符串。只信任自己检查过的仓库、构建脚本和角色；Git 工作树隔离文件，不隔离系统权限。不要在参数、任务描述、代码输出或评价中放秘密：CAO 的输入/投递 URL 可能被本机服务访问日志记录，报告也保留测试末尾输出。
++
++```bash
++cao swarm start --task-file task.json --request-id demo-01 --json > receipt.json
++ID=$(python -c 'import json;print(json.load(open("receipt.json"))["task_id"])')
++cao swarm status --task-id "$ID" --live --json
++# 可以退出发起方。另一调用者只需相同执行节点/权限和 ID：
++cao swarm result --task-id "$ID" --json
++```
++
++远程任务在**已有授权的目标节点**运行此命令，例如 `ssh 已配置别名 -- cao swarm start --task-file - --request-id demo-01 --json < task.json`；任务的 node、仓库路径和产物路径全部在远端解析，不在提交机器上替代验证。原生远程调度、登录和网络授权不由包接管。
++
++## 执行、退回与审核
++
++- 每个角色可以指定 profile、provider、model、engine（后者只对 CAO 支持的引擎有效）。回执里的 model_honored 才能证明 provider 声称应用了模型参数。开发与测试必需；增加 reviewer 或 visual 即额外要求该角色审核。visual 必须提供 acceptance.artifacts 的相对文件列表。接受前和读取结果时核对文件大小、路径、SHA-256。视觉是否合格由指定审核者实际看图后签署，不用脚本替代。
++- 开发只在 `roles.developer.working_directory` 修改并提交。R1 必须是任务基线的后继提交；复测必须是上一轮的严格后继。测试归属另一个 worktree；提交时先核对其干净，再无强制覆盖地切到候选提交。
++- 已绑定终端必须与对应的记录、会话和实例匹配。借用 CAO 现有 `assign`、原生 inbox、工具权限及同组发现规则，不伪造身份。需要自动互发时，使用已具备 `@cao-mcp-server`、`discovery`、所需执行与读写权限的角色。按任务独立分组，不覆盖已有异组。peer_delivery=operator_only 表示不能假设该角色可直接给同伴发消息，应由已授权的外部操作者运行显式步骤；不要在受管终端中取消身份变量。CLI 以本机文件和操作权限为信任边界，非多租户安全沙盒。
++- 测试在自己的检出上执行预先指定的 argv。非零退出向**原开发终端**回传命令、退出码、失败摘要、提交 ID 和报告路径。要求提交新 commit，无法用 R1 旧结果证明 R2。测试启动异常、超时、候选或文件被修改，均不视为测试失败或验收通过。确认旧命令已经停止，排除环境问题后，才可对中断或无结论的测试显式 `check --retry`。
++- 外部操作者也可在相同权限下显式驱动这些步骤。此时审计记录为 operator，而非伪称相应 AI 执行。每次审核都绑定角色、轮次和 commit。任何审核拒绝都会回原开发；所有指定审核通过才 accepted。
++
++```bash
++# 在开发 worktree：先 commit，再执行
++SHA=$(git rev-parse HEAD)
++cao swarm submit --task-id "$ID" --commit "$SHA" --json
++# 在测试节点：N 从 1 开始，以回执中最新轮次为准
++cao swarm check --task-id "$ID" --round 1 --commit "$SHA" --json
++# 仅在 task.json 配置了相应角色时；拒绝改用 reject
++cao swarm review --task-id "$ID" --round 1 --commit "$SHA" --role reviewer --decision approve --note '已核对候选和证据' --json
++```
++
++## 协议、幂等和恢复
++
++stdout 的 --json 是单个 JSON 对象，诊断写 stderr。protocol_version="1.0"，总含 task_id、node、status、accepted、result、error、exit_code。请求错误可能没有 task_id。status 可不依赖在线服务读取历史收据，--live 另查原生终端状态。终端 completed、投递成功、测试成功和业务验收是不同事实：
++
++| 退出 | 意义 |
++|---|---|
++| 0 | 命令成功；assigned 仅为任务受理，awaiting_test 仅为已交测试，awaiting_review 表示 execution=finished 但仍未验收。只有 result 返回 accepted=true 才是有效交付。 |
++| 1 | 核心命令扩展加载失败，例如冲突、CAO 版本不符或包损坏。 |
++| 2 | 参数、请求冲突、角色、工作树、过期提交或轮次不符。 |
++| 3 | result 暂无已验收结果，不能据此派第二次。 |
++| 4 | 部分组队、发送待核、测试无结论、报告或产物失效，需检查回执。 |
++| 5 | 本次测试或审核没有通过，已退回原开发；后续 status 正常读回 rework 可返回 0。 |
++
++收据和独立报告在 `$CAO_HOME_DIR/swarm/<node>/<task_id>/`。节点与 request-id 决定任务号；同一请求内容相同返回原收据，内容不同拒绝。多个进程在本机文件锁下串行变更，读操作取原子发布的上个完整快照。仅用于支持本机 flock 的文件系统。调用方丢失响应时，先在原节点用**相同 request-id 及相同任务文档**再查。已创建的角色 ID、工作目录与首条消息的投递标记分别记录。
++
++```bash
++cao swarm reconcile --task-id "$ID" --json
++```
++
++对明确拒绝的创建可在原因排除后继续；创建结果丢失时按原生幂等键或组员标记回读。发送结果未知只查回显，不重新发送；不能证实时保留待核，不能把“没看见”当“没发”。不要换 request-id 盲目重试。真实团队保留给后续返工，释放前自行保存 Git 提交和产物，勿删除未提交改动。不要用 `git reset --hard` 清理共享目录。
++
++## 兼容宿主与边界
++
++核心 Agent Plugins 包 `agent-plugin/cao` 仍由上游规范来源生成，本次未改。可选 companion `extensions/cao-swarm/host` 的 stdio 命令为 `cao-swarm-mcp`，宿主需要正确的 PATH 和节点环境。三工具 swarm_start、swarm_status、swarm_result 直接调用同一实现。宿主清单装卸与 Python CLI 包装卸独立；`cao plugin` 不会安装 Python 命令。只在测试环境启用 CAO_AGENT_PLUGINS_ENABLED=1 验证清单。
++
++独立线性任务仍走原生 `cao workflow`；本策略只处理需要返回原终端的任务。不包含 IDE 面板、自动登录、任意远程连接、跨引擎停机换手或代码推送。跨引擎切换需要额外核对前一执行方已停止和未提交改动归属，不能以插件重发任务代替。
++
++## 复测与卸载
++
++```bash
++# 从仓库根目录；独立 CAO、tmux、临时 Git 仓，无模型调用
++python extensions/cao-swarm/examples/acceptance.py --output /tmp/cao-swarm-proof
++python extensions/cao-swarm/examples/acceptance.py --bound-workers --output /tmp/cao-swarm-bound
++# 完整离线生命周期（需依赖已缓存）
++bash extensions/cao-swarm/examples/wheel-lifecycle.sh /tmp/cao-wheel-proof
++# 仅对本示例新建的专用环境卸载
++uv pip uninstall --python .cao-demo/bin/python cao-swarm
++.cao-demo/bin/cao agent --help
++.cao-demo/bin/cao workflow --help
++```
++
++第一个验收脚本从两个 shell 同时提交，用真实 CAO 服务和上游 mock_cli 核对实际队伍、首条回显、旧结果拒绝、原生回归和 MCP 读回。第二个用独立的固定玩具脚本在两个 CAO 签发身份的终端运行，以验证实际 inbox 和两轮提交路径。这两项都不是 LLM 能力测试。
+diff --git a/extensions/cao-swarm/examples/acceptance.py b/extensions/cao-swarm/examples/acceptance.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e862b6492
+--- /dev/null
++++ b/extensions/cao-swarm/examples/acceptance.py
+@@ -0,0 +1,430 @@
++"""Exercise real CAO/tmux with isolated state and CAO's deterministic mock_cli.
++
++Usage (from a checkout with both wheels installed):
++    python extensions/cao-swarm/examples/acceptance.py --output /tmp/swarm-evidence
++No existing server, tmux socket, production home, external agent or network is used.
++"""
++
++from __future__ import annotations
++
++import argparse
++import asyncio
++import json
++import os
++import shutil
++import socket
++import subprocess as sp
++import sys
++import tempfile
++import time
++from pathlib import Path
++from urllib.request import ProxyHandler, build_opener
++
++SOURCE = Path(__file__).resolve().parents[3]
++FIXTURES = SOURCE / "test/providers/fixtures/bin"
++HOST = SOURCE / "extensions/cao-swarm/host"
++OPENER = build_opener(ProxyHandler({}))
++
++
++def env_for(root, port, mux):
++    env = {
++        k: v
++        for k, v in os.environ.items()
++        if k in {"LANG", "LC_ALL", "LOGNAME", "USER", "TZ", "PATH"}
++    }
++    env.update(
++        PATH=f"{Path(sys.executable).parent}:{FIXTURES}:" + env["PATH"],
++        HOME=str(root / "home"),
++        CAO_HOME_DIR=str(root / "state"),
++        TMUX_TMPDIR=str(mux),
++        CAO_API_HOST="127.0.0.1",
++        CAO_API_PORT=str(port),
++        CAO_AGENT_PLUGINS_ENABLED="1",
++        SHELL="/bin/bash",
++        CAO_SWARM_NODE="smoke",
++        UV_OFFLINE="1",
++        NO_PROXY="127.0.0.1,localhost",
++        PYTHONDONTWRITEBYTECODE="1",
++        NO_COLOR="1",
++    )
++    for key in ("HOME", "CAO_HOME_DIR", "TMUX_TMPDIR"):
++        Path(env[key]).mkdir(mode=0o700, parents=True, exist_ok=True)
++    return env
++
++
++async def mcp_readback(env, tid, reference):
++    from fastmcp import Client
++    from fastmcp.client.transports import StdioTransport
++
++    command = shutil.which("cao-swarm-mcp", path=env["PATH"])
++    transport = StdioTransport(command=command, args=[], env=env)
++    async with Client(transport) as client:
++        names = sorted(t.name for t in await client.list_tools())
++        assert names == ["swarm_result", "swarm_start", "swarm_status"], names
++        calls = {}
++        for tool in ("swarm_status", "swarm_result"):
++            answer = await client.call_tool(tool, {"task_id": tid})
++            data = answer.data
++            assert data["accepted"] and data["result"] == reference["result"], data
++            calls[tool] = data
++        return {"tools": names, "readback": calls}
++
++
++def bound_rounds(root, toy, command, get, trace):
++    task = {
++        "node": "smoke",
++        "working_directory": str(toy),
++        "goal": "Fix count([])",
++        "roles": {"developer": {"profile": "roundtrip"}, "tester": {"profile": "roundtrip"}},
++        "acceptance": {
++            "argv": [
++                sys.executable,
++                "-c",
++                "from count import count; assert count([])==0, 'empty list should count zero'",
++            ]
++        },
++    }
++    spec_file = root / "input.json"
++    spec_file.write_text(json.dumps(task))
++    start = command(
++        "cao", "swarm", "start", "--task-file", spec_file, "--request-id", "bound", "--json"
++    )
++    tid = start["task_id"]
++    trace["task_id"] = tid
++    assert start["status"] == "assigned", start["error"]
++    path = root / "state" / "swarm" / "smoke" / tid / "task.json"
++    end = time.monotonic() + 100
++    while time.monotonic() < end:
++        state = json.loads(path.read_text())
++        if state["accepted"] or state["error"] or list(root.glob("worker-*.error")):
++            break
++        if any(
++            json.loads(row)["exit"] not in (0, 5)
++            for file in root.glob("worker-*.jsonl")
++            for row in file.read_text().splitlines()
++        ):
++            break
++        time.sleep(0.25)
++    trace["raw_receipt"] = state
++    trace["outputs"] = {
++        name: get(f"/terminals/{role['terminal_id']}/output?mode=full")
++        for name, role in state["roles"].items()
++    }
++    assert state["accepted"], (state["status"], state["error"])
++    result = command("cao", "swarm", "result", "--task-id", tid, "--json")
++    dev = result["roles"]["developer"]["terminal_id"]
++    tester = result["roles"]["tester"]["terminal_id"]
++    for number, r in enumerate(result["rounds"], 1):
++        report = json.loads(Path(r["report"]["path"]).read_text())
++        assert r["submitted_by"] == dev and report["checked_by"] == tester
++        assert report["exit_code"] == (1 if number == 1 else 0)
++    assert len(result["rounds"]) == 2
++    assert [(m["sender_terminal"], m["terminal_id"]) for m in result["messages"]] == [
++        (None, dev),
++        (dev, tester),
++        (tester, dev),
++        (dev, tester),
++    ]
++    assert all(m["route"] == "inbox" and m["message_id"] for m in result["messages"][1:])
++    trace["result"] = result
++    print(
++        "PASS: two CAO-bound fixture workers exchanged three native inbox messages with real terminal IDs.",
++        flush=True,
++    )
++
++
++def run(output, port, skip_swarm=False, bound_workers=False):
++    if os.getenv("CAO_TERMINAL_ID"):
++        raise RuntimeError("Run from an ordinary operator shell, not inside a CAO terminal")
++    if not (FIXTURES / "mock_cli").is_file():
++        raise RuntimeError("Run this example from a CAO checkout with upstream test fixtures")
++    os.umask(0o077)
++    output = Path(output).resolve()
++    output.mkdir(parents=True, exist_ok=True)
++    root = Path(tempfile.mkdtemp(prefix="smoke-", dir=output))
++    socket_dir = Path(tempfile.mkdtemp(prefix="cao-tmux-"))
++    with socket.socket() as sock:
++        sock.bind(("127.0.0.1", port))
++        port = sock.getsockname()[1]
++    if port == 9889 or port < 1024:
++        raise RuntimeError("Use an unused, non-production high port")
++    env = env_for(root, port, socket_dir)
++    toy = root / "toy"
++    toy.mkdir()
++    trace = {
++        "provider": "mock_cli (deterministic worker fixture, not an LLM)",
++        "endpoint": f"http://127.0.0.1:{port}",
++        "isolated_home": env["CAO_HOME_DIR"],
++        "processes": [],
++        "success": False,
++    }
++    print(root, flush=True)
++
++    def save():
++        (root / "evidence.json").write_text(json.dumps(trace, ensure_ascii=False, indent=2) + "\n")
++
++    def launch(*cmd, cwd=toy):
++        return sp.Popen(
++            list(map(str, cmd)), cwd=cwd, env=env, text=True, stdout=sp.PIPE, stderr=sp.PIPE
++        )
++
++    def collect(p, expected=0, machine=True):
++        try:
++            out, err = p.communicate(timeout=180)
++        except sp.TimeoutExpired:
++            p.kill()
++            p.wait()
++            raise
++        record = {"argv": p.args, "pid": p.pid, "exit": p.returncode, "stderr": err, "stdout": out}
++        trace["processes"].append(record)
++        save()
++        assert p.returncode == expected, record
++        if machine:
++            data = json.loads(out)
++            record["stdout"] = data
++            return data
++        return out.strip()
++
++    def command(*args, cwd=toy, expected=0, machine=True):
++        return collect(launch(*args, cwd=cwd), expected, machine)
++
++    def git(*args, cwd=toy):
++        return command("git", *args, cwd=cwd, machine=False)
++
++    def commit(root, body):
++        (root / "count.py").write_text("def count(xs): return " + body + "\n")
++        git("add", "count.py", cwd=root)
++        git(
++            "-c",
++            "user.name=Fixture",
++            "-c",
++            "user.email=fixture@localhost",
++            "commit",
++            "-qm",
++            body,
++            cwd=root,
++        )
++        return git("rev-parse", "HEAD", cwd=root)
++
++    def get(path):
++        with OPENER.open(trace["endpoint"] + path, timeout=3) as response:
++            return json.load(response)
++
++    def read_marker(tid, marker):
++        for _ in range(40):
++            output = get("/terminals/" + tid + "/output?mode=full")["output"]
++            if "> MOCK: [" + marker + "]" in output:
++                return output
++            time.sleep(0.15)
++        raise AssertionError(f"message {marker} not seen in terminal {tid}")
++
++    def native_compat():
++        for name in ("workflow", "agent"):
++            assert "Usage:" in command("cao", name, "--help", machine=False)
++        (root / "brief.md").write_text("HARNESS_NATIVE_MARKER\n")
++        handoff = command(
++            "cao",
++            "agent",
++            "handoff",
++            "probe_echo",
++            "--message-file",
++            root / "brief.md",
++            "--working-directory",
++            toy,
++            "--no-wait",
++            "--json",
++        )
++        tid = handoff["terminal_id"]
++        for _ in range(20):
++            s = command("cao", "agent", "status", tid, "--json")
++            if s["status"] == "completed":
++                break
++            time.sleep(0.2)
++        result = command("cao", "agent", "result", tid, "--json")
++        assert result["output"].strip() == "HARNESS_NATIVE_MARKER"
++        trace["native"] = {"handoff": handoff, "status": s, "result": result}
++
++    server = None
++    try:
++        git("init", "-qb", "main")
++        commit(toy, "None")
++        command("cao", "init", machine=False)
++        store = Path(env["CAO_HOME_DIR"]) / "agent-store"
++        store.mkdir(exist_ok=True)
++        if bound_workers:
++            (root / "fixture-only").touch()
++            binary = root / "bin" / "mock_cli"
++            binary.parent.mkdir()
++            shutil.copyfile(Path(__file__).with_name("bound_worker.py"), binary)
++            binary.chmod(0o700)
++            env["PATH"] = str(binary.parent) + ":" + env["PATH"]
++            (store / "roundtrip.md").write_text(
++                '---\nname: roundtrip\ndescription: Deterministic two-role handoff\nprovider: mock_cli\nallowedTools: ["@cao-mcp-server", "execute_bash", "fs_read", "fs_write", "discovery"]\n---\nUse only the prescribed fixture.\n'
++            )
++
++        (store / "probe_echo.md").write_text(
++            "---\nname: probe_echo\ndescription: Isolated worker fixture\nprovider: mock_cli\nrole: reviewer\n---\nEcho test messages only.\n"
++        )
++        with (root / "server.log").open("w") as log:
++            server = sp.Popen(
++                ["cao-server", "--host", "127.0.0.1", "--port", str(port), "--terminal", "tmux"],
++                cwd=toy,
++                env=env,
++                stdout=log,
++                stderr=sp.STDOUT,
++            )
++        for _ in range(120):
++            if server.poll() is not None:
++                raise RuntimeError("Isolated server stopped; see server.log")
++            try:
++                if get("/health")["status"] == "ok":
++                    break
++            except OSError:
++                pass
++            time.sleep(0.2)
++        else:
++            raise RuntimeError("Server startup timed out")
++        trace["health"] = get("/health")
++        assert not get("/sessions") and trace["health"]["terminal_backend"] == "tmux"
++        if bound_workers:
++            trace["provider"] = "mock_cli scripted fixture (no LLM) with CAO-issued terminal IDs"
++            bound_rounds(root, toy, command, get, trace)
++            trace["success"] = True
++            return root
++        if skip_swarm:
++            assert "swarm" not in command("cao", "--help", machine=False)
++            native_compat()
++            trace["success"] = True
++            return root
++        task = {
++            "node": "smoke",
++            "working_directory": str(toy),
++            "goal": "Fix count([])",
++            "roles": {"developer": {"profile": "probe_echo"}, "tester": {"profile": "probe_echo"}},
++            "acceptance": {
++                "argv": [
++                    sys.executable,
++                    "-c",
++                    "from count import count; assert count([])==0, 'empty list should count zero'",
++                ]
++            },
++        }
++        spec_file = root / "input.json"
++        spec_file.write_text(json.dumps(task))
++        start_args = [
++            "cao",
++            "swarm",
++            "start",
++            "--task-file",
++            spec_file,
++            "--request-id",
++            "concurrent",
++            "--json",
++        ]
++        a, b = launch(*start_args), launch(*start_args)
++        s1, s2 = collect(a), collect(b)
++        assert s1 == s2 and a.pid != b.pid
++        team = get("/sessions/" + s1["session"] + "/terminals")
++        dev = s1["roles"]["developer"]
++        tester = s1["roles"]["tester"]
++        marker = s1["messages"][0]["marker"]
++        actual = read_marker(dev["terminal_id"], marker)
++        trace["duplicate"] = {
++            "pids": [a.pid, b.pid],
++            "sessions": len(get("/sessions")),
++            "workers": len(team),
++            "actual_initial_echoes": actual.count("> MOCK: [" + marker + "]"),
++            "output": actual,
++            "roles": team,
++        }
++        assert (
++            trace["duplicate"]["sessions"] == 1
++            and len(team) == 2
++            and trace["duplicate"]["actual_initial_echoes"] == 1
++        )
++        assert dev["working_directory"] != tester["working_directory"]
++        tid = s1["task_id"]
++
++        def swarm(op, *args, expected=0):
++            return command("cao", "swarm", op, "--task-id", tid, *args, "--json", expected=expected)
++
++        assert not swarm("result", expected=3)["accepted"]
++        assert swarm("status", "--live")["task_id"] == tid
++        print("Duplicate callers: 1 session / 2 worktrees / 1 initial echo.", flush=True)
++        revisions = []
++        for number, body in enumerate(("len(xs) or 1", "len(xs)"), 1):
++            sha = commit(Path(dev["working_directory"]), body)
++            revisions.append(sha)
++            submitted = swarm("submit", "--commit", sha)
++            assert submitted["status"] == "awaiting_test"
++            assert git("rev-parse", "HEAD", cwd=tester["working_directory"]) == sha
++            assert sha in read_marker(tester["terminal_id"], submitted["messages"][-1]["marker"])
++            if number == 2:
++                stale = swarm("check", "--commit", revisions[0], "--round", "1", expected=2)
++                assert stale["error"]["code"] == "stale_round"
++                assert not swarm("result", expected=3)["accepted"]
++                trace["stale_rejected"] = stale
++            reply = swarm(
++                "check", "--commit", sha, "--round", str(number), expected=5 if number == 1 else 0
++            )
++            if number == 1:
++                output = read_marker(dev["terminal_id"], reply["messages"][-1]["marker"])
++                assert (
++                    sha in output
++                    and "exited 1" in output
++                    and "empty list should count zero" in output
++                )
++                trace["feedback"] = {"original_developer": dev["terminal_id"], "output": output}
++                assert (
++                    swarm("submit", "--commit", sha, expected=2)["error"]["code"]
++                    == "stale_revision"
++                )
++        result = swarm("result")
++        assert result["accepted"] and result["result"]["round"] == 2
++        assert result["result"]["commit"] == revisions[-1]
++        trace["result"] = result
++        print("R1 failure returned to developer, stale attempt blocked, R2 accepted.", flush=True)
++        trace["host"] = command("cao", "plugin", "validate", HOST, "--json")
++        assert trace["host"]["loadable"]
++        assert command("cao", "plugin", "add", HOST, "--json")["installed"]
++        trace["mcp"] = asyncio.run(mcp_readback(env, tid, result))
++        command("cao", "plugin", "remove", "cao-swarm", "--yes", machine=False)
++        print("Host manifest and live MCP stdio read-back: PASS", flush=True)
++        native_compat()
++        trace["success"] = True
++        return root
++    except Exception as exc:
++        trace["error"] = str(exc)
++        raise
++    finally:
++        if server and server.poll() is None:
++            server.terminate()
++            try:
++                server.wait(timeout=12)
++            except sp.TimeoutExpired:
++                server.kill()
++                server.wait()
++        if server:
++            trace["server_stopped"] = server.poll() is not None
++        if env["TMUX_TMPDIR"] == str(socket_dir) and "TMUX" not in env:
++            sp.run(["tmux", "kill-server"], env=env, cwd=toy, capture_output=True, timeout=12)
++        save()
++        print("PASS" if trace["success"] else "FAIL", root / "evidence.json", flush=True)
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--output", type=Path, required=True)
++    parser.add_argument("--port", type=int, default=0)
++    parser.add_argument(
++        "--native-only",
++        action="store_true",
++        help="After uninstalling the strategy wheel, test built-ins only.",
++    )
++    parser.add_argument(
++        "--bound-workers",
++        action="store_true",
++        help="Two deterministic CAO-bound workers exercise native inbox delivery.",
++    )
++    args = parser.parse_args()
++    run(args.output, args.port, args.native_only, args.bound_workers)
+diff --git a/extensions/cao-swarm/examples/bound_worker.py b/extensions/cao-swarm/examples/bound_worker.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb4c2e59477c7776110a945d1e9cd0ff0b0f5c3a
+--- /dev/null
++++ b/extensions/cao-swarm/examples/bound_worker.py
+@@ -0,0 +1,93 @@
++#!/usr/bin/env python3
++"""Deterministic mock_cli companion for the private --bound-workers test only.
++
++No LLM, network service, or arbitrary prompt execution. The only supported actions
++are two fixed count.py commits and the CLI's own submit/check protocol.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++
++def main():
++    root = Path(__file__).resolve().parents[1]
++    tid = os.environ.get("CAO_TERMINAL_ID", "")
++    work = Path.cwd().resolve()
++    if not re.fullmatch("[0-9a-f]{8}", tid) or work != root / "toy" / ".cao" / "worktrees" / tid:
++        raise RuntimeError("Not a real CAO fixture worktree")
++    if (
++        Path(os.environ["CAO_HOME_DIR"]).resolve() != root / "state"
++        or not (root / "fixture-only").is_file()
++    ):
++        raise RuntimeError("Not the isolated fixture")
++
++    def run(*args):
++        return subprocess.check_output(args, text=True).strip()
++
++    def reply(*args):
++        p = subprocess.run(
++            ["cao", "swarm", *args, "--json"], capture_output=True, text=True, timeout=100
++        )
++        with (root / f"worker-{tid}.jsonl").open("a") as log:
++            log.write(
++                json.dumps(
++                    {
++                        "actor": tid,
++                        "argv": args,
++                        "exit": p.returncode,
++                        "stdout": p.stdout,
++                        "stderr": p.stderr,
++                    }
++                )
++                + "\n"
++            )
++        return str(p.returncode)
++
++    print("MockCli ready.\n❯ ", flush=True, end="")
++    for line in sys.stdin:
++        line = line.replace("\x1b[200~", "").replace("\x1b[201~", "").strip()
++        if line in ("/exit", "/quit"):
++            return
++        task = re.search(r"\bsw-[a-f0-9]{24}\b", line)
++        result = "idle"
++        if task:
++            task_id = task.group()
++            try:
++                if "cao swarm submit " in line:
++                    fixed = "R1 failed" in line
++                    code = "len(xs)" if fixed else "len(xs) or 1"
++                    (work / "count.py").write_text(f"def count(xs): return {code}\n")
++                    run("git", "add", "count.py")
++                    run(
++                        "git",
++                        "-c",
++                        "user.name=Fixture",
++                        "-c",
++                        "user.email=test@localhost",
++                        "commit",
++                        "-qm",
++                        code,
++                    )
++                    result = reply(
++                        "submit", "--task-id", task_id, "--commit", run("git", "rev-parse", "HEAD")
++                    )
++                elif "cao swarm check " in line:
++                    number = re.search(r"--round ([12]) ", line).group(1)
++                    sha = re.search(r"--commit ([0-9a-f]{40}) ", line).group(1)
++                    result = reply(
++                        "check", "--task-id", task_id, "--round", number, "--commit", sha
++                    )
++            except Exception as exc:
++                result = "fixture " + type(exc).__name__
++                (root / f"worker-{tid}.error").write_text(result)
++        print(f"> MOCK: {result}\n❯ ", end="", flush=True)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/extensions/cao-swarm/examples/task.json b/extensions/cao-swarm/examples/task.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf35a2b53da92937d6fd235f71ad128e567c23d3
+--- /dev/null
++++ b/extensions/cao-swarm/examples/task.json
+@@ -0,0 +1,22 @@
++{
++  "node": "local",
++  "working_directory": "/absolute/path/to/your/git/project",
++  "goal": "Fix empty-list counting. Commit the candidate in the assigned CAO worktree.",
++  "roles": {
++    "developer": {
++      "profile": "your-developer"
++    },
++    "tester": {
++      "profile": "your-tester"
++    }
++  },
++  "acceptance": {
++    "argv": [
++      "python",
++      "-c",
++      "from count import count; assert count([]) == 0, 'empty list should count zero'"
++    ],
++    "timeout_seconds": 120,
++    "artifacts": []
++  }
++}
+diff --git a/extensions/cao-swarm/examples/wheel-lifecycle.sh b/extensions/cao-swarm/examples/wheel-lifecycle.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..1797e347c17e53fda31edefc8ab1e49122b551c1
+--- /dev/null
++++ b/extensions/cao-swarm/examples/wheel-lifecycle.sh
+@@ -0,0 +1,51 @@
++#!/usr/bin/env bash
++# Run from the CAO source root. No live service or original Python install changes.
++set -euo pipefail
++umask 077
++if [[ -n "${CAO_TERMINAL_ID+x}" ]]; then
++  echo "Use a standalone operator shell." >&2; exit 2
++fi
++if [[ -z "${1:-}" ]]; then
++  echo "Run from CAO source: bash extensions/cao-swarm/examples/wheel-lifecycle.sh /path/to/evidence" >&2
++  exit 2
++fi
++mkdir -p "$1"
++DEST=$(mktemp -d "$(realpath "$1")/lifecycle-XXXXXXXX")
++echo "Report: $DEST"
++exec > >(tee "$DEST/lifecycle.log") 2>&1
++UV=$(command -v uv)
++export UV_PROJECT_ENVIRONMENT="$DEST/clean-env" UV_OFFLINE=1
++mkdir -p "$DEST/wheels"
++for pkg in . extensions/hello extensions/cao-swarm; do
++  "$UV" build "$pkg" --wheel --offline --out-dir "$DEST/wheels"
++done
++"$UV" sync --frozen --offline --no-install-project --no-editable --no-dev >"$DEST/dependencies.log" 2>&1
++export PATH="$UV_PROJECT_ENVIRONMENT/bin:/usr/bin:/bin"
++export HOME="$DEST/home" CAO_HOME_DIR="$DEST/cli-home" PYTHONDONTWRITEBYTECODE=1
++mkdir -p "$HOME" "$CAO_HOME_DIR"
++install_local() { "$UV" pip install --offline --no-deps --python "$UV_PROJECT_ENVIRONMENT/bin/python" "$@"; }
++remove_local() { "$UV" pip uninstall --offline --python "$UV_PROJECT_ENVIRONMENT/bin/python" "$@"; }
++install_local "$DEST"/wheels/cli_agent_orchestrator-*.whl
++cao --version
++cao --help >"$DEST/core-only.txt"
++! grep -E '^  (hello|swarm) ' "$DEST/core-only.txt" || exit 1
++install_local "$DEST"/wheels/cao_hello-*.whl
++cao --help >"$DEST/hello-installed.txt"
++grep -E '^  hello ' "$DEST/hello-installed.txt"
++cao hello --json | tee "$DEST/hello.json"
++python -c 'import json,sys; assert json.load(open(sys.argv[1]))["result"]=="hello"' "$DEST/hello.json"
++remove_local cao-hello
++cao --help >"$DEST/hello-removed.txt"
++cmp "$DEST/core-only.txt" "$DEST/hello-removed.txt"
++install_local "$DEST"/wheels/cao_swarm-*.whl
++cao --help >"$DEST/swarm-installed.txt"
++grep -E '^  swarm ' "$DEST/swarm-installed.txt"
++cao swarm --help >"$DEST/swarm-help.txt"
++"$UV" pip check --offline --python "$UV_PROJECT_ENVIRONMENT/bin/python"
++python extensions/cao-swarm/examples/acceptance.py --output "$DEST/installed"
++remove_local cao-swarm
++cao --help >"$DEST/swarm-removed.txt"
++cmp "$DEST/core-only.txt" "$DEST/swarm-removed.txt"
++! command -v cao-swarm-mcp || exit 1
++python extensions/cao-swarm/examples/acceptance.py --native-only --output "$DEST/after-uninstall"
++echo "PASS: clean wheels, hello discovery and removal, swarm dispatch and removal, native handoff after removal."
+diff --git a/extensions/cao-swarm/host/mcp.json b/extensions/cao-swarm/host/mcp.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..886125aa5d3fba21dabd9b7e874032d8d0407a3e
+--- /dev/null
++++ b/extensions/cao-swarm/host/mcp.json
+@@ -0,0 +1,10 @@
++{
++  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
++  "mcpServers": {
++    "cao-swarm": {
++      "type": "stdio",
++      "command": "cao-swarm-mcp",
++      "args": []
++    }
++  }
++}
+diff --git a/extensions/cao-swarm/host/plugin.json b/extensions/cao-swarm/host/plugin.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..7341740dfa22602c1ada393c722bdda3f60eea45
+--- /dev/null
++++ b/extensions/cao-swarm/host/plugin.json
+@@ -0,0 +1,12 @@
++{
++  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
++  "name": "cao-swarm",
++  "version": "0.1.0",
++  "description": "Use the installed cao-swarm strategy in the current CAO execution environment. Requires cao-swarm-mcp on PATH and a local CAO service.",
++  "license": "Apache-2.0",
++  "keywords": [
++    "cao",
++    "orchestration",
++    "acceptance"
++  ]
++}
+diff --git a/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md b/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..90dc4b238b0ac0881bd228f44f997ddbcd9ed874
+--- /dev/null
++++ b/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md
+@@ -0,0 +1,19 @@
++---
++name: cao-swarm
++description: Dispatch and read back a revision-tested CAO team on this execution node. Requires the cao-swarm companion package and a local CAO service.
++---
++
++Use the same request ID for retransmissions, never a new one to retry a timeout.
++Read the node, absolute Git working directory, goal, profiles and explicit acceptance
++argv from the operator. Do not infer permission to execute untrusted code.
++
++1. Use swarm_start with those task fields and the supplied request_id.
++   Preserve the returned task_id and node for whoever continues the task.
++2. Read swarm_status without re-launching the team. On partial or unknown
++   deliveries, inspect the receipt and use cao swarm reconcile on that node.
++3. Call swarm_result. Only accepted=true and exit_code=0 mean business success.
++   A passing test with review outstanding, a terminal marked completed, or a
++   delivered message is not acceptance.
++
++Developer, tester and reviewer actions remain explicit, authorized CLI commands;
++this host has no separate state or alternate acceptance API.
+diff --git a/extensions/cao-swarm/pyproject.toml b/extensions/cao-swarm/pyproject.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d100a11b1f11fe4e1a4cd19db530c51e27169f6d
+--- /dev/null
++++ b/extensions/cao-swarm/pyproject.toml
+@@ -0,0 +1,19 @@
++[build-system]
++requires = ["hatchling"]
++build-backend = "hatchling.build"
++
++[project]
++name = "cao-swarm"
++version = "0.1.0"
++description = "Node-local CAO team handoff & revision-scoped acceptance"
++requires-python = ">=3.11"
++dependencies = ["cli-agent-orchestrator>=2.5.5,<2.6","click>=8.2","requests>=2.32","pydantic>=2.10,<3"]
++
++[project.entry-points."cao.commands"]
++swarm = "cao_swarm.cli:swarm"
++
++[project.scripts]
++cao-swarm-mcp = "cao_swarm.mcp:main"
++
++[tool.hatch.build.targets.wheel]
++packages = ["src/cao_swarm"]
+diff --git a/extensions/cao-swarm/src/cao_swarm/__init__.py b/extensions/cao-swarm/src/cao_swarm/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2583325aece5e9d09b6abbf97aeca05ec3f2b51a
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/__init__.py
+@@ -0,0 +1 @@
++"""A CLI extension; no server monkey-patches or implicitly launched daemons."""
+diff --git a/extensions/cao-swarm/src/cao_swarm/api.py b/extensions/cao-swarm/src/cao_swarm/api.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d696251c71
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/api.py
+@@ -0,0 +1,98 @@
++"""One result contract across both transports. Never run tests on a read."""
++
++from __future__ import annotations
++
++import json
++import os
++from pathlib import Path
++
++from . import dispatch, engine
++from .spec import VERSION, Fault, execution_node
++
++
++def read_task(path: str) -> dict:
++    import sys
++
++    try:
++        data = sys.stdin.read(65537) if path == "-" else Path(path).read_text(encoding="utf-8")
++        if len(data) > 65536:
++            raise Fault("invalid_task", "Task input exceeds 65536 characters")
++        return json.loads(data)
++    except (OSError, ValueError):
++        raise Fault("invalid_task", "Cannot read a UTF-8 JSON task file") from None
++
++
++def failure(exc: Fault, task_id: str | None = None):
++    return {
++        "protocol_version": VERSION,
++        "task_id": task_id,
++        "node": os.getenv("CAO_SWARM_NODE", "local"),
++        "status": "error",
++        "accepted": False,
++        "result": None,
++        "error": {"code": exc.code, "message": str(exc)},
++        "exit_code": exc.exit_code,
++    }
++
++
++def invoke(operation: str, **kwargs) -> dict:
++    from .spec import task_id_for
++
++    task_id = kwargs.get("task_id")
++    try:
++        if operation == "start":
++            task_id = task_id_for(execution_node(), kwargs["request_id"])
++            if "task_file" in kwargs:
++                kwargs["obj"] = read_task(kwargs.pop("task_file"))
++        fn = {
++            "start": dispatch.start,
++            "status": dispatch.status,
++            "result": engine.result,
++            "reconcile": dispatch.reconcile,
++            "submit": engine.submit,
++            "check": engine.check,
++            "review": engine.review,
++        }[operation]
++        state = fn(**kwargs)
++        code = 0
++        if state["status"] in {
++            "partial",
++            "pending_verification",
++            "test_inconclusive",
++            "provisioning",
++        } or any(
++            m["delivery"] in ("uncertain", "rejected", "queued_local") for m in state["messages"]
++        ):
++            code = 4
++        elif operation == "result" and not state["accepted"]:
++            code = 3
++        elif operation in ("check", "review") and state["status"] == "rework":
++            code = 5
++        # Avoid printing task body and test failure logs on an ordinary status query.
++        receipt = {k: v for k, v in state.items() if k != "spec"}
++        receipt["messages"] = [
++            {k: v for k, v in m.items() if k != "body"} for m in state["messages"]
++        ]
++        receipt["exit_code"] = code
++        if code and not receipt["error"]:
++            receipt["error"] = {
++                "code": {3: "not_accepted", 4: "needs_verification", 5: "rework"}[code],
++                "message": {
++                    3: "No accepted result yet",
++                    4: "Inspect the receipt and run reconcile if appropriate",
++                    5: "Candidate returned to the original developer",
++                }[code],
++            }
++        return receipt
++    except Fault as exc:
++        return failure(exc, task_id)
++    except Exception as exc:
++        # Deliberately do not include credentials or a query URL in error output.
++        return failure(
++            Fault(
++                "execution_error",
++                f"{type(exc).__name__}; inspect the node receipt before retrying",
++                4,
++            ),
++            task_id,
++        )
+diff --git a/extensions/cao-swarm/src/cao_swarm/cli.py b/extensions/cao-swarm/src/cao_swarm/cli.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb50171d35227d793ed082a307a27e586391ce4f
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/cli.py
+@@ -0,0 +1,127 @@
++"""Minimal Click surface. The strategy and node receipt also back the MCP server."""
++
++from __future__ import annotations
++
++import contextlib
++import json
++import sys
++
++import click
++
++from . import api
++from .spec import Fault
++
++
++def output(receipt: dict, as_json: bool):
++    if receipt.get("error"):
++        click.echo(receipt["error"]["message"], err=True)
++    click.echo(json.dumps(receipt, ensure_ascii=False, indent=None if as_json else 2))
++    if receipt["exit_code"]:
++        raise click.exceptions.Exit(receipt["exit_code"])
++
++
++class MachineGroup(click.Group):
++    def invoke(self, ctx):
++        args = list(getattr(ctx, "_protected_args", ())) + ctx.args
++        try:
++            return super().invoke(ctx)
++        except click.ClickException as exc:
++            if "--json" not in args:
++                raise
++            output(api.failure(Fault("usage", exc.format_message())), True)
++
++
++@click.group(cls=MachineGroup)
++def swarm():
++    """Dispatch a durable worktree team. Run this command on its execution node."""
++
++
++def command(f):
++    return swarm.command()(
++        click.option("--json", "as_json", is_flag=True, help="One JSON receipt on stdout.")(f)
++    )
++
++
++def job(f):
++    return click.option("--task-id", required=True, help="Node-local sw-… task identifier.")(f)
++
++
++def candidate(f):
++    f = job(f)
++    return click.option("--commit", required=True, help="Full Git commit ID.")(f)
++
++
++def round_options(f):
++    f = candidate(f)
++    return click.option(
++        "--round", "number", type=click.IntRange(min=1), required=True, help="Current test round."
++    )(f)
++
++
++def run(as_json, **kwargs):
++    with contextlib.redirect_stdout(sys.stderr):
++        receipt = api.invoke(click.get_current_context().command.name, **kwargs)
++    output(receipt, as_json)
++
++
++@command
++@click.option("--task-file", required=True, help="UTF-8 task JSON on this node, or - for stdin.")
++@click.option(
++    "--request-id", required=True, help="Reuse to return the same receipt, not to send twice."
++)
++def start(**kwargs):
++    """Create the selected roles and deliver the brief once."""
++    run(**kwargs)
++
++
++@command
++@job
++@click.option(
++    "--live",
++    is_flag=True,
++    help="Also read native terminal states; never substitute them for acceptance.",
++)
++def status(**kwargs):
++    """Read a receipt, including role IDs and actual worktrees."""
++    run(**kwargs)
++
++
++@command
++@job
++def result(**kwargs):
++    """Read a business result (exit 3 until accepted). Never execute a test."""
++    run(**kwargs)
++
++
++@command
++@job
++def reconcile(**kwargs):
++    """Recover partial rosters. Inspect ambiguous sends without re-sending them."""
++    run(**kwargs)
++
++
++@command
++@candidate
++def submit(**kwargs):
++    """Developer: hand off a new committed revision to the tester."""
++    run(**kwargs)
++
++
++@command
++@round_options
++@click.option(
++    "--retry", is_flag=True, help="Explicit retry after an interrupted or inconclusive test only."
++)
++def check(**kwargs):
++    """Run the approved test in the tester worktree."""
++    run(**kwargs)
++
++
++@command
++@round_options
++@click.option("--role", type=click.Choice(["reviewer", "visual"]), required=True)
++@click.option("--decision", type=click.Choice(["approve", "reject"]), required=True)
++@click.option("--note", required=True)
++def review(**kwargs):
++    """Record the assigned reviewer’s decision."""
++    run(**kwargs)
+diff --git a/extensions/cao-swarm/src/cao_swarm/dispatch.py b/extensions/cao-swarm/src/cao_swarm/dispatch.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aab3dfdaf4
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/dispatch.py
+@@ -0,0 +1,218 @@
++"""Crash-conscious team provisioning and directed CAO deliveries."""
++
++from __future__ import annotations
++
++import secrets
++from time import time
++
++from . import git
++from .native import Client, actor
++from .spec import VERSION, Fault, Task, digest, execution_node, task_id_for
++from .storage import Record
++
++
++def new_state(task: Task, request_id: str, task_id: str) -> dict:
++    root = git.repo(task.working_directory)
++    return {
++        "protocol_version": VERSION,
++        "node": task.node,
++        "task_id": task_id,
++        "request_id": request_id,
++        "creator_terminal": actor(),
++        "created_at": time(),
++        "spec": task.model_dump(),
++        "base_commit": git.git(root, "rev-parse", "HEAD"),
++        "session": None,
++        "session_incarnation_id": None,
++        "roles": {},
++        "messages": [],
++        "rounds": [],
++        "status": "provisioning",
++        "execution": "not_started",
++        "accepted": False,
++        "result": None,
++        "error": None,
++    }
++
++
++def queue(state: dict, key: str, receiver: str, text: str):
++    if any(m["key"] == key for m in state["messages"]):
++        return
++    marker = "swm" + secrets.token_hex(6)
++    state["messages"].append(
++        {
++            "key": key,
++            "marker": marker,
++            "recipient": receiver,
++            "terminal_id": state["roles"][receiver]["terminal_id"],
++            "body": f"[{marker}] " + " ".join(text.split()),
++            "delivery": "queued_local",
++            "sender_terminal": actor(),
++        }
++    )
++
++
++def provision(rec: Record, state: dict, client: Client):
++    """Write an intent before every create; a lost reply gets a lookup, not a second create."""
++    for name in ("developer", "tester", "reviewer", "visual"):
++        if name not in state["spec"]["roles"]:
++            continue
++        role = state["roles"].setdefault(name, {"state": "planned"})
++        if role["state"] == "ready":
++            continue
++        if not role.get("terminal_id"):
++            lookup = role["state"] == "uncertain"
++            role["state"] = "uncertain"
++            rec.save(state)
++            try:
++                row = client.create(state, name, lookup=lookup)
++            except Fault as exc:
++                if exc.code in ("rejected", "forbidden", "identity_changed") and not lookup:
++                    role["state"] = "rejected"
++                raise
++            if not row or not row.get("id") or not row.get("session_name"):
++                raise Fault("uncertain", f"No unambiguous CAO receipt for {name}", 4)
++            incarnation = row.get("session_incarnation_id")
++            if (
++                (state["session"] and state["session"] != row["session_name"])
++                or (
++                    state["session_incarnation_id"]
++                    and incarnation != state["session_incarnation_id"]
++                )
++                or any(x.get("terminal_id") == row["id"] for x in state["roles"].values())
++            ):
++                raise Fault(
++                    "session_mismatch",
++                    "Team members must belong to one current session and be distinct",
++                    4,
++                )
++            state["session"] = row["session_name"]
++            state["session_incarnation_id"] = incarnation
++            role.update(
++                state="created",
++                terminal_id=row["id"],
++                profile=row.get("agent_profile"),
++                provider=row.get("provider"),
++                model=row.get("model"),
++                model_honored=row.get("model_honored"),
++            )
++            rec.save(state)
++        others = [
++            r["working_directory"] for r in state["roles"].values() if r.get("working_directory")
++        ]
++        path = git.validate_worktree(state["spec"], client.worktree(role["terminal_id"]), others)
++        if git.git(path, "rev-parse", "HEAD") != state["base_commit"]:
++            raise Fault(
++                "base_changed",
++                "The base repository changed during team creation; inspect the partial team",
++                4,
++            )
++        role["peer_delivery"] = client.bind_group(state, name, role["terminal_id"])
++        role.update(state="ready", working_directory=str(path))
++        rec.save(state)
++    team = ", ".join(f"{k}={v['terminal_id']}" for k, v in state["roles"].items())
++    spec = state["spec"]
++    queue(
++        state,
++        "initial",
++        "developer",
++        f"Task {state['task_id']} on {state['node']}. Roster: {team}. Goal: {spec['goal']}. "
++        f"Acceptance: {spec['acceptance']['argv']!r}; artifacts: {spec['acceptance']['artifacts']!r}. "
++        "Commit in your own CAO worktree, not the original checkout. Then run "
++        f"cao swarm submit --task-id {state['task_id']} --commit $(git rev-parse HEAD) --json. "
++        "Do not perform your own acceptance. Stay available for the original test feedback.",
++    )
++    state.update(status="assigned", execution="in_progress")
++    rec.save(state)
++
++
++def flush(rec: Record, state: dict, client: Client):
++    for message in state["messages"]:
++        delivery = message["delivery"]
++        if delivery in {"sent", "delivered", "queued", "observed"}:
++            continue
++        if delivery == "uncertain":
++            if not client.saw(message["terminal_id"], message["marker"]):
++                raise Fault(
++                    "uncertain",
++                    f"Delivery {message['key']} not confirmed; no redelivery attempted",
++                    4,
++                )
++            message.update(delivery="observed", observed_at=time())
++            rec.save(state)
++            continue
++        if actor() != message["sender_terminal"]:
++            raise Fault("identity_changed", "Pending delivery must retain its sender identity", 4)
++        message.update(delivery="uncertain", attempted_at=time())
++        rec.save(state)
++        try:
++            result = client.send(message["terminal_id"], message["body"])
++        except Fault as exc:
++            if exc.code in ("rejected", "forbidden"):
++                message["delivery"] = "rejected"
++            raise
++        message.update(result)
++        rec.save(state)
++
++
++def dispatch(rec: Record, state: dict, *, build: bool = False) -> dict:
++    if state.get("status") in ("partial", "pending_verification"):
++        state["status"] = state.pop("resume_status", "provisioning")
++    state["error"] = None
++    try:
++        client = Client()
++        if build and state["status"] == "provisioning":
++            provision(rec, state, client)
++        flush(rec, state, client)
++    except Fault as exc:
++        state["error"] = {"code": exc.code, "message": str(exc)}
++        state["resume_status"] = state["status"]
++        state["status"] = "partial" if state["status"] == "provisioning" else "pending_verification"
++    rec.save(state)
++    return state
++
++
++def start(obj: dict, request_id: str) -> dict:
++    task = Task.parse(obj)
++    if task.node != execution_node():
++        raise Fault(
++            "wrong_node",
++            "Run the CLI at the requested execution node; client paths are never substituted",
++        )
++    task_id = task_id_for(task.node, request_id)
++    rec = Record(task_id)
++    with rec.locked(create=True) as old:
++        if old is not None:
++            if old["request_id"] != request_id or digest(old["spec"]) != digest(task.model_dump()):
++                raise Fault(
++                    "request_conflict", "Same request ID was already used with different inputs"
++                )
++            # Read the receipt even if its Git repository is now gone.
++            return old
++        state = new_state(task, request_id, task_id)
++        rec.save(state)
++        return dispatch(rec, state, build=True)
++
++
++def reconcile(task_id: str) -> dict:
++    rec = Record(task_id)
++    with rec.locked() as state:
++        pending = any(
++            m["delivery"] in ("uncertain", "rejected", "queued_local") for m in state["messages"]
++        )
++        if pending or state["status"] in {"partial", "pending_verification", "provisioning"}:
++            return dispatch(rec, state, build=True)
++        return state
++
++
++def status(task_id: str, *, live: bool = False) -> dict:
++    state = Record(task_id).read()
++    if live:
++        client = Client()
++        for role in state["roles"].values():
++            if role.get("terminal_id"):
++                try:
++                    role["live"] = client.status(role["terminal_id"])
++                except Fault as exc:
++                    role["live"] = {"status": "unavailable", "error": exc.code}
++    return state
+diff --git a/extensions/cao-swarm/src/cao_swarm/engine.py b/extensions/cao-swarm/src/cao_swarm/engine.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290ca2793b8e
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/engine.py
+@@ -0,0 +1,305 @@
++"""Candidate → independent test → directed rework, plus optional review lanes."""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import shlex
++import signal
++import subprocess
++import tempfile
++from pathlib import Path
++from time import time
++
++from . import git
++from .dispatch import dispatch, queue
++from .native import Client, actor
++from .spec import Fault
++from .storage import Record, write_file
++
++
++def claim(state: dict, name: str) -> Path:
++    if name not in state["roles"] or state["roles"][name]["state"] != "ready":
++        raise Fault("not_assigned", f"No ready {name} role")
++    role = state["roles"][name]
++    if actor() and actor() != role["terminal_id"]:
++        raise Fault(
++            "wrong_actor", f"Only this task's assigned {name} terminal can perform that operation"
++        )
++    if actor():
++        row = Client().permit("check" if name == "tester" else "send_message")
++        if (
++            row.get("session_name") != state["session"]
++            or row.get("session_incarnation_id") != state["session_incarnation_id"]
++        ):
++            raise Fault("wrong_actor", "Role no longer belongs to the recorded CAO session")
++    return worktree(state, name)
++
++
++def worktree(state: dict, name: str) -> Path:
++    others = [v["working_directory"] for k, v in state["roles"].items() if k != name]
++    return git.validate_worktree(state["spec"], state["roles"][name]["working_directory"], others)
++
++
++def current(state: dict, commit: str, number: int, allowed: tuple[str, ...]) -> dict:
++    rounds = state["rounds"]
++    if not rounds or rounds[-1]["commit"] != commit or rounds[-1]["number"] != number:
++        raise Fault(
++            "stale_round", "The report must name the latest round and exact candidate commit"
++        )
++    if state["status"] not in allowed:
++        raise Fault("wrong_state", f"Cannot do that while {state['status']}")
++    return rounds[-1]
++
++
++def submit(task_id: str, commit: str) -> dict:
++    rec = Record(task_id)
++    with rec.locked() as state:
++        if state["status"] not in {"assigned", "rework"}:
++            raise Fault("wrong_state", "Only an assigned or returned task accepts a new candidate")
++        dev = claim(state, "developer")
++        rounds = state["rounds"]
++        previous = rounds[-1]["commit"] if rounds else state["base_commit"]
++        git.candidate(dev, commit, previous)
++        artifacts = git.collect(dev, state["spec"]["acceptance"]["artifacts"])
++        tester = worktree(state, "tester")
++        git.checkout(tester, commit)
++        number = len(rounds) + 1
++        rounds.append(
++            {
++                "number": number,
++                "commit": commit,
++                "submitted_at": time(),
++                "submitted_by": actor() or "operator",
++                "artifacts": artifacts,
++                "reviews": {},
++                "report": None,
++                "test": "pending",
++            }
++        )
++        state.update(status="awaiting_test", execution="in_progress", accepted=False, result=None)
++        queue(
++            state,
++            f"test-{number}",
++            "tester",
++            f"Test R{number} commit {commit} in your assigned worktree. Do not edit the candidate. Run "
++            f"cao swarm check --task-id {task_id} --round {number} --commit {commit} --json. "
++            "The same command sends a failing test to the original developer.",
++        )
++        rec.save(state)
++        return dispatch(rec, state)
++
++
++def run_test(root: Path, acceptance: dict) -> tuple[int | None, str]:
++    """Never interpolate a command into a shell. Bound report size and process lifetime."""
++    with tempfile.TemporaryFile() as output:
++        try:
++            p = subprocess.Popen(
++                acceptance["argv"],
++                cwd=root,
++                env={**git.clean_env(), "PYTHONDONTWRITEBYTECODE": "1"},
++                stdout=output,
++                stderr=subprocess.STDOUT,
++                stdin=subprocess.DEVNULL,
++                start_new_session=True,
++            )
++        except OSError as exc:
++            return None, f"Could not launch test ({type(exc).__name__})"
++        try:
++            code = p.wait(timeout=acceptance["timeout_seconds"])
++        except subprocess.TimeoutExpired:
++            try:
++                os.killpg(p.pid, signal.SIGKILL)
++            except ProcessLookupError:
++                pass
++            p.wait()
++            return None, "Test timed out"
++        output.seek(max(0, output.tell() - 8192))
++        return code, output.read(8192).decode("utf-8", errors="replace").strip()
++
++
++def validated(state: dict, r: dict):
++    dev = worktree(state, "developer")
++    git.at_commit(dev, r["commit"])
++    git.at_commit(worktree(state, "tester"), r["commit"])
++    if git.collect(dev, state["spec"]["acceptance"]["artifacts"]) != r["artifacts"]:
++        raise Fault("artifact_changed", "The visual deliverable changed after submission")
++
++
++def rework(state: dict, r: dict, reason: str):
++    state.update(status="rework", execution="in_progress", accepted=False)
++    queue(
++        state,
++        f"return-{r['number']}",
++        "developer",
++        f"Task {state['task_id']} R{r['number']} failed on {r['commit']}. {reason} "
++        "Fix in the same worktree and create a NEW descendant commit. Then run "
++        f"cao swarm submit --task-id {state['task_id']} --commit $(git rev-parse HEAD) --json.",
++    )
++
++
++def accept(state: dict, r: dict):
++    validated(state, r)
++    report = r["report"]
++    if (
++        r["test"] != "passed"
++        or not report
++        or hashlib.sha256(Path(report["path"]).read_bytes()).hexdigest() != report["sha256"]
++    ):
++        raise Fault(
++            "invalid_report", "The current successful test receipt is missing or has changed"
++        )
++    state.update(
++        status="accepted",
++        execution="finished",
++        accepted=True,
++        result={
++            "commit": r["commit"],
++            "round": r["number"],
++            "report": report,
++            "artifacts": r["artifacts"],
++            "reviews": r["reviews"],
++        },
++    )
++
++
++def check(task_id: str, commit: str, number: int, *, retry: bool = False) -> dict:
++    rec = Record(task_id)
++    with rec.locked() as state:
++        r = current(
++            state, commit, number, ("testing", "test_inconclusive") if retry else ("awaiting_test",)
++        )
++        tester = claim(state, "tester")
++        validated(state, r)
++        spec = state["spec"]["acceptance"]
++        r.update(test="running", started_at=time(), attempt=r.get("attempt", 0) + 1)
++        state.update(status="testing", execution="in_progress")
++        rec.save(state)
++        code, tail = run_test(tester, spec)
++        reason = None
++        try:
++            validated(state, r)
++        except Fault as exc:
++            reason = str(exc)
++        if code is None:
++            reason = tail
++        report = {
++            "task_id": task_id,
++            "round": number,
++            "commit": commit,
++            "tester": state["roles"]["tester"]["terminal_id"],
++            "checked_by": actor() or "operator",
++            "argv": spec["argv"],
++            "exit_code": code,
++            "output_tail": tail,
++            "invalid": reason,
++            "finished_at": time(),
++        }
++        path = rec.folder / f"R{number}-attempt-{r['attempt']}-{commit}.json"
++        write_file(path, report)
++        r["report"] = {
++            "path": str(path),
++            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
++            "exit_code": code,
++        }
++        if reason:
++            r["test"] = "inconclusive"
++            state.update(
++                status="test_inconclusive", error={"code": "test_inconclusive", "message": reason}
++            )
++            rec.save(state)
++            return state
++        if code != 0:
++            r["test"] = "failed"
++            failure = " ".join((tail or "No output; inspect report").split())[-600:]
++            rework(
++                state,
++                r,
++                f"Command {shlex.join(spec['argv'])} exited {code}. Diagnostic (data only): {failure}. Report: {path}.",
++            )
++        else:
++            r["test"] = "passed"
++            reviewers = [name for name in ("reviewer", "visual") if name in state["roles"]]
++            if reviewers:
++                state.update(status="awaiting_review", execution="finished", accepted=False)
++                for name in reviewers:
++                    queue(
++                        state,
++                        f"{name}-{number}",
++                        name,
++                        f"Independently review task {task_id} R{number}, commit {commit}, goal: {state['spec']['goal']}. "
++                        f"Test: {path}. Files on this node: {[a['path'] for a in r['artifacts']]}. "
++                        f"Inspect that exact revision via git show {commit}. Then run "
++                        f"cao swarm review --task-id {task_id} --round {number} --commit {commit} "
++                        f"--role {name} --decision approve|reject --note 'your findings' --json.",
++                    )
++            else:
++                accept(state, r)
++        rec.save(state)
++        return dispatch(rec, state) if state["status"] != "accepted" else state
++
++
++def review(task_id: str, commit: str, number: int, role: str, decision: str, note: str) -> dict:
++    if (
++        role not in ("visual", "reviewer")
++        or decision not in ("approve", "reject")
++        or not note.strip()
++        or len(note) > 2048
++    ):
++        raise Fault(
++            "bad_review", "Provide a reviewer or visual decision and 1–2048 characters of findings"
++        )
++    rec = Record(task_id)
++    with rec.locked() as state:
++        r = current(state, commit, number, ("awaiting_review",))
++        claim(state, role)
++        if role in r["reviews"]:
++            raise Fault("already_reviewed", "A review cannot replace a previous decision")
++        validated(state, r)
++        r["reviews"][role] = {
++            "decision": decision,
++            "note": note,
++            "at": time(),
++            "by": actor() or "operator",
++        }
++        if decision == "reject":
++            rework(state, r, f"{role} findings: {note}")
++        elif ({"visual", "reviewer"} & state["roles"].keys()) <= r["reviews"].keys():
++            accept(state, r)
++        rec.save(state)
++        return dispatch(rec, state) if decision == "reject" else state
++
++
++def result(task_id: str) -> dict:
++    """A historical receipt is not evidence of a still-accessible deliverable."""
++    state = Record(task_id).read()
++    if not state["accepted"]:
++        return state
++    result = state["result"]
++    report = result["report"]
++    try:
++        target = Path(report["path"])
++        expected = state["rounds"][-1]
++        if (
++            target.parent != Record(task_id).folder
++            or target.is_symlink()
++            or hashlib.sha256(target.read_bytes()).hexdigest() != report["sha256"]
++            or result["round"] != expected["number"]
++            or result["commit"] != expected["commit"]
++        ):
++            raise ValueError
++        if (
++            git.collect(
++                Path(state["roles"]["developer"]["working_directory"]),
++                state["spec"]["acceptance"]["artifacts"],
++            )
++            != result["artifacts"]
++        ):
++            raise ValueError
++    except (Fault, OSError, ValueError):
++        raise Fault(
++            "evidence_changed",
++            "Accepted evidence missing or modified on this node; inspect the stored receipt",
++            4,
++        ) from None
++    return state
+diff --git a/extensions/cao-swarm/src/cao_swarm/git.py b/extensions/cao-swarm/src/cao_swarm/git.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0457aa0078852063c26ff58797a68cdb807a1520
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/git.py
+@@ -0,0 +1,100 @@
++"""Git and artifact checks always run on the execution node."""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++import subprocess
++from pathlib import Path
++
++from .spec import Fault
++
++
++def clean_env():
++    return {
++        k: v
++        for k, v in os.environ.items()
++        if k
++        in {"PATH", "HOME", "LANG", "LC_ALL", "USER", "TMPDIR", "TZ", "VIRTUAL_ENV", "SYSTEMROOT"}
++    }
++
++
++def git(root: Path, *args: str) -> str:
++    try:
++        p = subprocess.run(
++            ["git", "-C", str(root), *args],
++            capture_output=True,
++            text=True,
++            encoding="utf-8",
++            errors="replace",
++            timeout=25,
++            env=clean_env(),
++        )
++    except (OSError, subprocess.TimeoutExpired):
++        raise Fault("git_unavailable", "Git not available in the execution worktree", 4) from None
++    if p.returncode:
++        raise Fault("git_failed", f"git {args[0]} failed in {root}; inspect the worktree", 4)
++    return p.stdout.strip()
++
++
++def repo(path: str) -> Path:
++    p = Path(path).resolve()
++    if not p.is_dir() or Path(git(p, "rev-parse", "--show-toplevel")).resolve() != p:
++        raise Fault(
++            "bad_repository", "The execution path must be the root of an existing Git repository"
++        )
++    git(p, "rev-parse", "--verify", "HEAD")
++    return p
++
++
++def common(path: Path) -> Path:
++    return Path(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
++
++
++def validate_worktree(spec: dict, path: str, others: list[str]) -> Path:
++    p = repo(path)
++    base = repo(spec["working_directory"])
++    if p == base or str(p) in others or common(p) != common(base):
++        raise Fault(
++            "worktree_mismatch", "Expected separate CAO worktrees of the assigned repository", 4
++        )
++    return p
++
++
++def clean(path: Path):
++    if git(path, "status", "--porcelain", "--untracked-files=normal"):
++        raise Fault("dirty_worktree", f"Uncommitted files in {path}; do not overwrite them")
++
++
++def at_commit(path: Path, commit: str):
++    if (
++        not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit)
++        or git(path, "rev-parse", "HEAD") != commit
++    ):
++        raise Fault("wrong_revision", "Supply the exact full current commit ID")
++    clean(path)
++
++
++def candidate(path: Path, commit: str, previous: str):
++    at_commit(path, commit)
++    if commit == previous or git(path, "merge-base", previous, commit) != previous:
++        raise Fault("stale_revision", "A new descendant commit is required")
++
++
++def checkout(path: Path, commit: str):
++    clean(path)
++    git(path, "switch", "--no-overwrite-ignore", "--detach", commit)
++    at_commit(path, commit)
++
++
++def collect(path: Path, names: list[str]) -> list[dict]:
++    artifacts = []
++    for name in names:
++        dest = (path / name).resolve()
++        if not dest.is_relative_to(path) or not dest.is_file() or not dest.stat().st_size:
++            raise Fault("missing_artifact", f"Expected a nonempty file inside the worktree: {name}")
++        with dest.open("rb") as f:
++            checksum = hashlib.file_digest(f, "sha256").hexdigest()
++        artifacts.append({"path": str(dest), "sha256": checksum, "bytes": dest.stat().st_size})
++    return artifacts
+diff --git a/extensions/cao-swarm/src/cao_swarm/mcp.py b/extensions/cao-swarm/src/cao_swarm/mcp.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d33a2b53d07d6adb822d868e3d653e5b7cd98682
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/mcp.py
+@@ -0,0 +1,43 @@
++"""Optional thin Agent Plugins transport; no duplicate state or MCP-only policy."""
++
++from __future__ import annotations
++
++import contextlib
++import sys
++
++from fastmcp import FastMCP
++
++from . import api
++
++server = FastMCP("cao-swarm")
++
++
++def call(operation: str, **kwargs):
++    with contextlib.redirect_stdout(sys.stderr):
++        return api.invoke(operation, **kwargs)
++
++
++@server.tool()
++def swarm_start(task: dict, request_id: str) -> dict:
++    """Start one authorized task on this host, or return its prior receipt."""
++    return call("start", obj=task, request_id=request_id)
++
++
++@server.tool()
++def swarm_status(task_id: str) -> dict:
++    """Read team, revisions and delivery states, without running code."""
++    return call("status", task_id=task_id)
++
++
++@server.tool()
++def swarm_result(task_id: str) -> dict:
++    """Read the exact same accepted result as the CLI. Does not run tests."""
++    return call("result", task_id=task_id)
++
++
++def main():
++    server.run(transport="stdio", show_banner=False)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/extensions/cao-swarm/src/cao_swarm/native.py b/extensions/cao-swarm/src/cao_swarm/native.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fb4893b1e8118b7e67abd5d405fae0f46002155
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/native.py
+@@ -0,0 +1,239 @@
++"""CAO 2.5.5 adapter. Operator and CAO-terminal identities are never interchangeable."""
++
++from __future__ import annotations
++
++import os
++import re
++from urllib.parse import quote, urlparse
++
++import requests
++
++from cli_agent_orchestrator.constants import API_BASE_URL
++from cli_agent_orchestrator.security.auth import get_local_bearer, local_auth_misconfig_error
++
++from .spec import Fault
++
++
++def actor() -> str | None:
++    value = os.environ.get("CAO_TERMINAL_ID")
++    if value is not None and not re.fullmatch(r"[0-9a-f]{8}", value):
++        raise Fault("invalid_identity", "Invalid CAO terminal identity")
++    return value
++
++
++def escape(value: str) -> str:
++    return quote(value, safe="")
++
++
++class Client:
++    def __init__(self):
++        if urlparse(API_BASE_URL).hostname not in ("localhost", "127.0.0.1", "::1"):
++            raise Fault(
++                "wrong_endpoint", "Run this command on the target node with a loopback CAO API"
++            )
++        if local_auth_misconfig_error():
++            raise Fault(
++                "auth_config", "Fix the local CAO authentication configuration before dispatch"
++            )
++        self.session = requests.Session()
++        self.session.trust_env = False
++        token = get_local_bearer()
++        if token:
++            self.session.headers["Authorization"] = "Bearer " + token
++        self.caller = actor()
++
++    def api(
++        self,
++        path: str,
++        params: dict | None = None,
++        body: dict | None = None,
++        *,
++        method: str | None = None,
++    ):
++        post = params is not None
++        try:
++            r = self.session.request(
++                method or ("POST" if post else "GET"),
++                API_BASE_URL.rstrip("/") + path,
++                params=params,
++                json=body,
++                timeout=(4, 150 if post else 8),
++                allow_redirects=False,
++            )
++            if not 200 <= r.status_code < 300:
++                definite = r.status_code in (400, 401, 403, 404, 405, 422)
++                raise Fault(
++                    "rejected" if definite else "uncertain",
++                    f"CAO HTTP {r.status_code}; check service and permissions",
++                    4,
++                )
++            data = r.json()
++            if not isinstance(data, (dict, list)):
++                raise ValueError
++            return data
++        except (requests.RequestException, ValueError):
++            # URLs can contain the original prompt. Never include the exception URL.
++            raise Fault(
++                "uncertain", "CAO response unavailable; reconcile before retrying", 4
++            ) from None
++
++    def permit(self, tool: str) -> dict:
++        if not self.caller:
++            return {}
++        row = self.api("/terminals/" + escape(self.caller))
++        from cli_agent_orchestrator.security.mcp_tool_gate import (
++            CAO_MCP_SERVER_SELECTOR,
++            allowlist_grants_mcp_server,
++            caller_allowed_or_denial,
++        )
++
++        tools, denial = caller_allowed_or_denial(tool, row)
++        if (
++            row.get("id") != self.caller
++            or denial
++            or not allowlist_grants_mcp_server(tools, CAO_MCP_SERVER_SELECTOR)
++        ):
++            raise Fault("forbidden", f"CAO terminal does not have {tool} permission", 4)
++        if tool == "assign" and row.get("ephemeral"):
++            from cli_agent_orchestrator.services.settings_service import child_may_delegate
++
++            if not child_may_delegate():
++                raise Fault("forbidden", "This ephemeral terminal cannot delegate", 4)
++        if tool == "check" and not ({"*", "execute_bash"} & set(tools)):
++            raise Fault("forbidden", "The tester does not have permission to execute tests", 4)
++        return row
++
++    def create(self, state: dict, name: str, *, lookup=False) -> dict | None:
++        caller = self.permit("assign")
++        if self.caller != state["creator_terminal"]:
++            raise Fault(
++                "identity_changed",
++                "Use the original creation identity to provision missing roles",
++                4,
++            )
++        role = state["spec"]["roles"][name]
++        params = {k: v for k, v in role.items() if k != "profile" and v is not None}
++        params.update(
++            agent_profile=role["profile"],
++            working_directory=state["spec"]["working_directory"],
++            use_worktree="true",
++            idempotency_key=state["task_id"] + "-" + name,
++        )
++        marker = state["task_id"] + ":" + name
++        if self.caller:
++            session = caller["session_name"]
++            if state["session"] and session != state["session"]:
++                raise Fault("identity_changed", "Caller session changed", 4)
++            path = f"/sessions/{escape(session)}/terminals"
++            params["caller_id"] = self.caller
++        elif name == "developer":
++            path = "/sessions"
++            params["session_name"] = state["task_id"]
++        else:
++            path = f"/sessions/{escape(state['session'])}/terminals"
++            if lookup:
++                matches = [row for row in self.api(path) if row.get("description") == marker]
++                if len(matches) != 1:
++                    return None
++                row = matches[0]
++                # The session roster uses tmux_session, the create route session_name.
++                return {**row, "session_name": row.get("session_name") or row.get("tmux_session")}
++            path += ":operator"
++        if lookup:
++            params["lookup_only"] = "true"
++        row = self.api(path, params, {"description": marker})
++        return row if row.get("id") else None
++
++    def bind_group(self, state: dict, name: str, tid: str) -> str:
++        """Enable sibling messages only for new, entitled members of this task.
++
++        Never grant discovery, impersonate a caller, or overwrite an existing
++        unrelated group. A profile without the grant still supports operator-driven
++        testing; it cannot message peers directly.
++        """
++        from cli_agent_orchestrator.security.mcp_tool_gate import caller_allowed_or_denial
++        from cli_agent_orchestrator.utils.orchestration import has_discovery_grant
++
++        if self.caller != state["creator_terminal"]:
++            raise Fault("identity_changed", "Use the original creator to finish provisioning", 4)
++        if self.caller:
++            caller = self.permit("assign")
++            allowed, denial = caller_allowed_or_denial("assign", caller)
++            if denial or not has_discovery_grant(allowed):
++                return "operator_only"
++        endpoint = "/terminals/" + escape(tid)
++        row = self.api(endpoint)
++        if (
++            row.get("id") != tid
++            or row.get("caller_id") != self.caller
++            or row.get("description") != state["task_id"] + ":" + name
++            or row.get("session_name") != state["session"]
++            or row.get("session_incarnation_id") != state["session_incarnation_id"]
++        ):
++            raise Fault("session_mismatch", "Worker identity changed during team creation", 4)
++        tools, denial = caller_allowed_or_denial("send_message", row)
++        if denial or not has_discovery_grant(tools):
++            return "operator_only"
++        group = [state["task_id"]]
++        if row.get("group") and row["group"] != group:
++            raise Fault("group_mismatch", "Member already has a different discovery group", 4)
++        if row.get("group") != group:
++            row = self.api(endpoint + "/group", {}, {"group": group}, method="PATCH")
++        if row.get("group") != group:
++            raise Fault("uncertain", "CAO did not acknowledge the task-specific discovery group", 4)
++        return "native_inbox"
++
++    def worktree(self, tid: str) -> str:
++        row = self.api(f"/terminals/{escape(tid)}/working-directory")
++        path = row.get("working_directory")
++        if not path:
++            raise Fault("unresolved_worktree", "Cannot resolve the terminal worktree yet", 4)
++        return path
++
++    def status(self, tid: str) -> dict:
++        row = self.api("/terminals/" + escape(tid))
++        return {
++            k: row.get(k)
++            for k in (
++                "status",
++                "status_generation",
++                "output_generation",
++                "session_name",
++                "session_incarnation_id",
++            )
++        }
++
++    def saw(self, tid: str, marker: str) -> bool:
++        if self.caller:
++            # Never use the operator's unrestricted output route to inspect a sibling.
++            return False
++        row = self.api("/terminals/" + escape(tid) + "/output?mode=full")
++        return marker in row.get("output", "")
++
++    def send(self, tid: str, text: str) -> dict:
++        if self.caller:
++            self.permit("send_message")
++            from cli_agent_orchestrator.utils.orchestration import _send_message_impl
++
++            row = _send_message_impl(tid, text)
++            outcome = row.get("delivery")
++            if not row.get("success") or outcome not in ("delivered", "queued"):
++                raise Fault(
++                    "uncertain", "CAO did not confirm inbox delivery; inspect the native inbox", 4
++                )
++            return {
++                "route": "inbox",
++                "delivery": outcome or "queued",
++                "message_id": row.get("message_id"),
++            }
++        row = self.api(
++            "/terminals/" + escape(tid) + "/input",
++            {"message": text, "orchestration_type": "send_message"},
++        )
++        if row.get("success") is not True:
++            raise Fault("uncertain", "CAO did not confirm terminal input", 4)
++        return {
++            "route": "input",
++            "delivery": "sent",
++            "dispatch_boundary": row.get("dispatch_boundary"),
++        }
+diff --git a/extensions/cao-swarm/src/cao_swarm/spec.py b/extensions/cao-swarm/src/cao_swarm/spec.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..67ddd8c989d82c5f3e0829a6d996825633996fde
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/spec.py
+@@ -0,0 +1,114 @@
++"""The same strict, versioned, node-local contract for CLI and MCP."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import re
++from pathlib import Path
++from typing import Annotated, Literal
++
++from pydantic import (
++    BaseModel,
++    ConfigDict,
++    Field,
++    StringConstraints,
++    ValidationError,
++    model_validator,
++)
++
++VERSION = "1.0"
++ID_RE = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}"
++TASK_RE = r"sw-[0-9a-f]{24}"
++Key = Annotated[str, StringConstraints(pattern="^" + ID_RE + "$")]
++Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8192)]
++RoleName = Literal["developer", "tester", "reviewer", "visual"]
++
++
++class Fault(Exception):
++    """Stable error code with an operator-safe diagnostic (never raw HTTP bodies)."""
++
++    def __init__(self, code: str, message: str, exit_code: int = 2):
++        super().__init__(message)
++        self.code, self.exit_code = code, exit_code
++
++
++class Strict(BaseModel):
++    model_config = ConfigDict(extra="forbid", strict=True)
++
++
++class Role(Strict):
++    profile: Key
++    provider: Key | None = None
++    model: (
++        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9:./_+-]{0,191}$")] | None
++    ) = None
++    engine: Key | None = None
++
++
++class Acceptance(Strict):
++    argv: list[Annotated[str, StringConstraints(max_length=8192)]] = Field(
++        min_length=1, max_length=128
++    )
++    timeout_seconds: int = Field(default=120, ge=1, le=1800)
++    artifacts: list[Text] = Field(default_factory=list, max_length=32)
++
++    @model_validator(mode="after")
++    def check_paths(self):
++        if not self.argv[0].strip():
++            raise ValueError("An executable is required")
++        if any("\0" in s for s in self.argv + self.artifacts):
++            raise ValueError("NUL not allowed")
++        for rel in self.artifacts:
++            if Path(rel).is_absolute() or ".." in Path(rel).parts or rel == ".":
++                raise ValueError("Artifacts must be relative to the developer worktree")
++        if len(set(self.artifacts)) != len(self.artifacts):
++            raise ValueError("Repeated artifact")
++        return self
++
++
++class Task(Strict):
++    node: Key
++    goal: Text
++    working_directory: Text
++    roles: dict[RoleName, Role]
++    acceptance: Acceptance
++
++    @model_validator(mode="after")
++    def check_roles(self):
++        if not {"developer", "tester"} <= self.roles.keys():
++            raise ValueError("Both developer and tester are required")
++        if "visual" in self.roles and not self.acceptance.artifacts:
++            raise ValueError("Visual acceptance requires artifact paths")
++        if not Path(self.working_directory).is_absolute() or "\0" in self.working_directory:
++            raise ValueError("Specify an absolute execution-node repository path")
++        return self
++
++    @classmethod
++    def parse(cls, obj: dict):
++        try:
++            return cls.model_validate(obj)
++        except ValidationError as exc:
++            first = exc.errors(include_input=False)[0]
++            where = ".".join(map(str, first["loc"])) or "task"
++            raise Fault("invalid_task", f"{where}: {first['msg']}") from None
++
++
++def execution_node() -> str:
++    node = os.environ.get("CAO_SWARM_NODE", "local")
++    if not re.fullmatch(ID_RE, node):
++        raise Fault("invalid_node", "Invalid CAO_SWARM_NODE")
++    return node
++
++
++def digest(value: object) -> str:
++    return hashlib.sha256(
++        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
++    ).hexdigest()
++
++
++def task_id_for(node: str, request_id: str) -> str:
++    if not re.fullmatch(ID_RE, request_id):
++        raise Fault("invalid_request", "Use an identifier of 1–96 characters")
++    return "sw-" + digest([node, request_id])[:24]
+diff --git a/extensions/cao-swarm/src/cao_swarm/storage.py b/extensions/cao-swarm/src/cao_swarm/storage.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ff9ee6f648da36c567f815d4007bcf2e940a703
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/storage.py
+@@ -0,0 +1,82 @@
++"""Node-local receipts. State transitions are atomic; reads never wait for a test."""
++
++from __future__ import annotations
++
++import fcntl
++import json
++import os
++import re
++import tempfile
++from contextlib import contextmanager
++from pathlib import Path
++from time import time
++
++from cli_agent_orchestrator.constants import CAO_HOME_DIR
++
++from .spec import TASK_RE, Fault, execution_node
++
++
++def write_file(path: Path, value: dict) -> None:
++    """Publish one durable JSON object with mode 0600, including reports."""
++    tmp = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            mode="w", encoding="utf-8", dir=path.parent, delete=False
++        ) as f:
++            tmp = Path(f.name)
++            json.dump(value, f, ensure_ascii=False, sort_keys=True, indent=2)
++            f.write("\n")
++            f.flush()
++            os.fsync(f.fileno())
++        os.replace(tmp, path)
++        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
++        try:
++            os.fsync(fd)
++        finally:
++            os.close(fd)
++    finally:
++        if tmp:
++            tmp.unlink(missing_ok=True)
++
++
++class Record:
++    def __init__(self, task_id: str):
++        if not re.fullmatch(TASK_RE, task_id):
++            raise Fault("invalid_task_id", "Invalid task identifier")
++        self.node = execution_node()
++        self.task_id = task_id
++        self.folder = Path(CAO_HOME_DIR) / "swarm" / self.node / task_id
++        self.path = self.folder / "task.json"
++
++    def read(self) -> dict:
++        try:
++            state = json.loads(self.path.read_text(encoding="utf-8"))
++            if (
++                state["task_id"] != self.task_id
++                or state["node"] != self.node
++                or state["protocol_version"] != "1.0"
++            ):
++                raise ValueError
++            return state
++        except FileNotFoundError:
++            raise Fault("not_found", f"No {self.task_id} on node {self.node}") from None
++        except (ValueError, KeyError, TypeError):
++            raise Fault(
++                "corrupt_receipt", "Receipt malformed or incompatible; preserve it for recovery", 4
++            ) from None
++
++    def save(self, state: dict):
++        state["updated_at"] = time()
++        write_file(self.path, state)
++
++    @contextmanager
++    def locked(self, *, create: bool = False):
++        if create:
++            self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
++        elif not self.path.is_file():
++            raise Fault("not_found", f"No {self.task_id} on node {self.node}")
++        with os.fdopen(
++            os.open(self.folder / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+"
++        ) as f:
++            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
++            yield None if create and not self.path.exists() else self.read()
+diff --git a/extensions/cao-swarm/tests/test_strategy.py b/extensions/cao-swarm/tests/test_strategy.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc06b8615a3
+--- /dev/null
++++ b/extensions/cao-swarm/tests/test_strategy.py
+@@ -0,0 +1,353 @@
++"""Failure injection at the receipt/transport boundary, with real, distinct Git worktrees."""
++
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++from cao_swarm import api, dispatch, native, storage
++from cao_swarm.cli import swarm
++from cao_swarm.spec import Fault
++from click.testing import CliRunner
++
++
++def git(root, *args):
++    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
++
++
++def commit(root, text):
++    (root / "count.py").write_text(f"def count(values): return {text}\n")
++    git(root, "add", "count.py")
++    git(root, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "change")
++    return git(root, "rev-parse", "HEAD")
++
++
++class Team:
++    fail_role = None
++    lose_role = None
++    lost_message = False
++    visible = True
++
++    def __init__(self, root):
++        self.root = root
++        self.members = {}
++        self.sends = []
++        self.lookups = []
++
++    def create(self, state, name, lookup=False):
++        if lookup:
++            self.lookups.append(name)
++            return self.members.get(name)
++        if name == self.fail_role:
++            raise Fault("rejected", "Simulated refusal", 4)
++        assert name not in self.members
++        git(self.root, "worktree", "add", "-qb", name, str(self.root.parent / name))
++        self.members[name] = {
++            "id": name,
++            "agent_profile": "dummy",
++            "session_name": "session",
++            "session_incarnation_id": "one",
++        }
++        if name == self.lose_role:
++            raise Fault("uncertain", "Lost response", 4)
++        return self.members[name]
++
++    def bind_group(self, state, name, tid):
++        return "native_inbox"
++
++    def worktree(self, tid):
++        return str(self.root.parent / tid)
++
++    def send(self, tid, text):
++        self.sends.append((tid, text))
++        if self.lost_message:
++            raise Fault("uncertain", "Message response lost", 4)
++        return {"delivery": "sent"}
++
++    def saw(self, tid, marker):
++        return self.visible and any(dst == tid and marker in body for dst, body in self.sends)
++
++
++@pytest.fixture
++def job(tmp_path, monkeypatch):
++    monkeypatch.delenv("CAO_TERMINAL_ID", raising=False)
++    monkeypatch.setenv("CAO_SWARM_NODE", "fixture")
++    monkeypatch.setattr(storage, "CAO_HOME_DIR", tmp_path / "data")
++    root = tmp_path / "repo"
++    root.mkdir()
++    git(root, "init", "-qb", "main")
++    commit(root, "None")
++    team = Team(root)
++    monkeypatch.setattr(dispatch, "Client", lambda: team)
++    spec = {
++        "node": "fixture",
++        "working_directory": str(root),
++        "goal": "Count items",
++        "roles": {"developer": {"profile": "dummy"}, "tester": {"profile": "dummy"}},
++        "acceptance": {
++            "argv": [
++                sys.executable,
++                "-c",
++                "from count import count; assert count([])==0, 'expected zero'",
++            ]
++        },
++    }
++    return spec, team
++
++
++def start(spec):
++    return api.invoke("start", obj=spec, request_id="same")
++
++
++def test_node_contract_and_request_conflict(job):
++    spec, team = job
++    wrong = {**spec, "node": "elsewhere", "working_directory": "/not-here"}
++    assert start(wrong)["error"]["code"] == "wrong_node"
++    assert start({**spec, "typo": 1})["exit_code"] == 2
++    assert not team.members
++    first = start(spec)
++    assert first["exit_code"] == 0 and not first["accepted"]
++    assert first == start(spec)
++    assert start({**spec, "goal": "Different"})["error"]["code"] == "request_conflict"
++    assert len(team.members) == 2 and len(team.sends) == 1
++    assert api.invoke("result", task_id=first["task_id"])["exit_code"] == 3
++    record = storage.Record(first["task_id"])
++    assert record.path.stat().st_mode & 0o777 == 0o600
++
++
++@pytest.mark.parametrize("mode", ["fail_role", "lose_role"])
++def test_partial_and_lost_member(job, mode):
++    spec, team = job
++    setattr(team, mode, "tester")
++    first = start(spec)
++    assert first["status"] == "partial" and first["exit_code"] == 4
++    assert first["roles"]["developer"]["terminal_id"] == "developer"
++    assert not first["messages"] and not team.sends
++    setattr(team, mode, None)
++    assert start(spec) == first
++    recovered = api.invoke("reconcile", task_id=first["task_id"])
++    assert recovered["exit_code"] == 0
++    assert team.lookups == (["tester"] if mode == "lose_role" else [])
++    assert len(team.members) == 2 and len(team.sends) == 1
++
++
++def test_lost_delivery_never_replayed(job):
++    spec, team = job
++    team.lost_message = True
++    team.visible = False
++    receipt = start(spec)
++    assert (
++        receipt["status"] == "pending_verification"
++        and receipt["messages"][0]["delivery"] == "uncertain"
++    )
++    tid = receipt["task_id"]
++    assert api.invoke("reconcile", task_id=tid)["exit_code"] == 4
++    assert start(spec)["exit_code"] == 4 and len(team.sends) == 1
++    team.visible = True
++    r = api.invoke("reconcile", task_id=tid)
++    assert r["status"] == "assigned" and r["messages"][0]["delivery"] == "observed"
++    assert len(team.sends) == 1
++
++
++def test_r1_returns_to_the_original_terminal_r2_cannot_use_stale_results(job, monkeypatch):
++    spec, team = job
++    tid = start(spec)["task_id"]
++    dev = Path(team.worktree("developer"))
++    r1 = commit(dev, "len(values) or 1")
++    assert api.invoke("submit", task_id=tid, commit=r1)["exit_code"] == 0
++    monkeypatch.setenv("CAO_TERMINAL_ID", "aaaa1111")
++    assert api.invoke("check", task_id=tid, commit=r1, number=1)["error"]["code"] == "wrong_actor"
++    monkeypatch.delenv("CAO_TERMINAL_ID")
++    failed = api.invoke("check", task_id=tid, commit=r1, number=1)
++    assert failed["exit_code"] == 5 and not failed["accepted"]
++    assert team.sends[-1][0] == "developer" and r1 in team.sends[-1][1]
++    assert "expected zero" in team.sends[-1][1] and "exited 1" in team.sends[-1][1]
++    assert api.invoke("submit", task_id=tid, commit=r1)["error"]["code"] == "stale_revision"
++    r2 = commit(dev, "len(values)")
++    assert api.invoke("submit", task_id=tid, commit=r2)["exit_code"] == 0
++    assert api.invoke("check", task_id=tid, commit=r1, number=1)["error"]["code"] == "stale_round"
++    assert api.invoke("result", task_id=tid)["exit_code"] == 3
++    approved = api.invoke("check", task_id=tid, commit=r2, number=2)
++    assert approved["accepted"] and approved["result"]["commit"] == r2
++    assert approved["rounds"][0]["report"]["path"] != approved["rounds"][1]["report"]["path"]
++    assert api.invoke("check", task_id=tid, commit=r2, number=2)["exit_code"] == 2
++    assert len(team.sends) == 4
++    assert api.invoke("result", task_id=tid)["exit_code"] == 0
++    report = Path(approved["result"]["report"]["path"])
++    report.write_text("modified")
++    assert api.invoke("result", task_id=tid)["exit_code"] == 4
++
++
++def test_reviewers_see_actual_artifact_and_must_both_approve(job):
++    spec, team = job
++    spec["roles"].update(visual={"profile": "viewer"}, reviewer={"profile": "reviewer"})
++    assert start(spec)["exit_code"] == 2
++    spec["acceptance"]["artifacts"] = ["count.py"]
++    tid = start(spec)["task_id"]
++    dev = Path(team.worktree("developer"))
++    rev = commit(dev, "len(values)")
++    args = dict(task_id=tid, commit=rev, number=1)
++    api.invoke("submit", task_id=tid, commit=rev)
++    first = api.invoke("check", **args)
++    assert first["status"] == "awaiting_review" and first["execution"] == "finished"
++    assert not first["accepted"] and str(dev / "count.py") in team.sends[-1][1]
++    assert not api.invoke("review", **args, role="visual", decision="approve", note="confirmed")[
++        "accepted"
++    ]
++    assert api.invoke("review", **args, role="reviewer", decision="approve", note="confirmed")[
++        "accepted"
++    ]
++
++
++def test_dirty_tester_never_overwritten(job):
++    spec, team = job
++    tid = start(spec)["task_id"]
++    d = Path(team.worktree("developer"))
++    scratch = Path(team.worktree("tester")) / "untouched"
++    scratch.write_text("keep")
++    failed = api.invoke("submit", task_id=tid, commit=commit(d, "len(values)"))
++    assert failed["error"]["code"] == "dirty_worktree"
++    assert scratch.read_text() == "keep"
++
++
++def test_inconclusive_separate_from_rework(job):
++    spec, team = job
++    spec["acceptance"]["argv"] = ["/does/not/exist"]
++    tid = start(spec)["task_id"]
++    rev = commit(Path(team.worktree("developer")), "len(values)")
++    api.invoke("submit", task_id=tid, commit=rev)
++    result = api.invoke("check", task_id=tid, commit=rev, number=1)
++    assert result["exit_code"] == 4 and result["status"] == "test_inconclusive"
++    assert len(team.sends) == 2
++    assert api.invoke("reconcile", task_id=tid)["status"] == "test_inconclusive"
++
++
++def test_json_usage_and_task_file_errors(job, tmp_path):
++    runner = CliRunner()
++    for args in (
++        ["start"],
++        ["start", "--task-file", str(tmp_path / "not-here"), "--request-id", "test"],
++        ["check", "--round", "bad"],
++        ["status", "--task-id", "../.."],
++        ["bad"],
++    ):
++        response = runner.invoke(swarm, args + ["--json"])
++        assert response.exit_code == 2
++        assert json.loads(response.stdout)["status"] == "error"
++        assert response.stderr
++
++
++def test_delegate_never_uses_operator_route_or_fake_identity(job, monkeypatch):
++    spec, team = job
++    monkeypatch.setenv("CAO_TERMINAL_ID", "abcd1234")
++    client = native.Client()
++    seen = []
++
++    tools = ["@cao-mcp-server"]
++
++    def api(path, params=None, body=None):
++        seen.append((path, params))
++        if path.startswith("/terminals/"):
++            return {"id": "abcd1234", "allowed_tools": tools, "session_name": "existing"}
++        return {"id": "new"}
++
++    monkeypatch.setattr(client, "api", api)
++    state = {"session": None, "creator_terminal": "abcd1234", "task_id": "id", "spec": spec}
++    client.create(state, "developer")
++    assert seen[-1][0] == "/sessions/existing/terminals" and seen[-1][1]["caller_id"] == "abcd1234"
++    tools.clear()
++    with pytest.raises(Fault, match="send_message"):
++        client.send("receiver", "message")
++    assert not any(":operator" in path for path, params in seen)
++
++
++@pytest.mark.parametrize("case", ["no_grant", "different_group", "unrelated", "same_group", "new"])
++def test_group_setup_only_assigned_task_and_already_granted_permissions(job, monkeypatch, case):
++    client = native.Client()
++    state = {
++        "task_id": "sw-" + ("a" * 24),
++        "creator_terminal": None,
++        "session": "session",
++        "session_incarnation_id": "instance",
++    }
++    target = [state["task_id"]]
++    row = {
++        "id": "aaaa1111",
++        "session_name": "session",
++        "caller_id": None,
++        "session_incarnation_id": "instance",
++        "description": state["task_id"] + ":tester",
++        "allowed_tools": ["discovery", "@cao-mcp-server"],
++    }
++    if case == "no_grant":
++        row["allowed_tools"] = ["@cao-mcp-server"]
++    elif case == "unrelated":
++        row["description"] = "other"
++    elif case == "different_group":
++        row["group"] = ["foreign"]
++    elif case == "same_group":
++        row["group"] = target
++    changes = []
++
++    def transport(path, params=None, body=None, method=None):
++        if method == "PATCH":
++            changes.append(body)
++            assert path == "/terminals/aaaa1111/group"
++            return {**row, **body}
++        return row
++
++    monkeypatch.setattr(client, "api", transport)
++    if case in ("different_group", "unrelated"):
++        with pytest.raises(Fault):
++            client.bind_group(state, "tester", row["id"])
++    else:
++        outcome = client.bind_group(state, "tester", row["id"])
++        assert outcome == ("operator_only" if case == "no_grant" else "native_inbox")
++    assert changes == ([{"group": target}] if case == "new" else [])
++
++
++def test_historical_accepted_state_not_returned_when_artifact_missing(job):
++    spec, team = job
++    spec["acceptance"]["artifacts"] = ["count.py"]
++    tid = start(spec)["task_id"]
++    root = Path(team.worktree("developer"))
++    revision = commit(root, "len(values)")
++    api.invoke("submit", task_id=tid, commit=revision)
++    assert api.invoke("check", task_id=tid, commit=revision, number=1)["accepted"]
++    (root / "count.py").unlink()
++    receipt = api.invoke("result", task_id=tid)
++    assert receipt["exit_code"] == 4 and not receipt["accepted"]
++
++
++@pytest.mark.parametrize("value", ["", "abc", "not-a-terminal"])
++def test_bad_terminal_claim_does_not_become_operator(job, monkeypatch, value):
++    spec, team = job
++    monkeypatch.setenv("CAO_TERMINAL_ID", value)
++    assert start(spec)["error"]["code"] == "invalid_identity"
++    assert not team.members
++
++
++def test_lost_operator_second_member_uses_roster_not_create(job, monkeypatch):
++    spec, _ = job
++    session = "cao-example"
++    state = {
++        "session": session,
++        "creator_terminal": None,
++        "task_id": "sw-" + ("a" * 24),
++        "spec": spec,
++    }
++    client = native.Client()
++
++    def read(path, params=None, body=None):
++        assert params is None and body is None
++        assert path == "/sessions/cao-example/terminals"
++        return [
++            {"id": "abc123ef", "tmux_session": session, "description": state["task_id"] + ":tester"}
++        ]
++
++    monkeypatch.setattr(client, "api", read)
++    row = client.create(state, "tester", lookup=True)
++    assert row["id"] == "abc123ef" and row["session_name"] == session
+diff --git a/extensions/hello/pyproject.toml b/extensions/hello/pyproject.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..f60923919cf82497ad4a80eed81d748ae4049abf
+--- /dev/null
++++ b/extensions/hello/pyproject.toml
+@@ -0,0 +1,13 @@
++[build-system]
++requires = ["hatchling"]
++build-backend = "hatchling.build"
++
++[project]
++name = "cao-hello"
++version = "1.0.0"
++description = "Example lazy CLI command"
++requires-python = ">=3.11"
++dependencies = ["cli-agent-orchestrator>=2.5.5,<2.6", "click>=8.2"]
++
++[project.entry-points."cao.commands"]
++hello = "cao_hello:hello"
+diff --git a/extensions/hello/src/cao_hello/__init__.py b/extensions/hello/src/cao_hello/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..31061f58f9d776b0a3c51357a23b0928b9f2145b
+--- /dev/null
++++ b/extensions/hello/src/cao_hello/__init__.py
+@@ -0,0 +1,10 @@
++"""Example: an independently installed entry point, not a CAO core import."""
++
++import click
++
++
++@click.command()
++@click.option("--json", "as_json", is_flag=True)
++def hello(as_json):
++    """Check extension loading."""
++    click.echo('{"protocol_version":1,"result":"hello"}' if as_json else "hello")
+diff --git a/pyproject.toml b/pyproject.toml
+index a39ba7bd6cb95ee80937dd0ae806c9d0bffa65ef..f6e69a3a917d82b6e02488e9f4195d030694f10f 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -62,6 +62,7 @@ dependencies = [
+     # once upstream zips non-strict or pads short rows.
+     "libtmux>=0.51.0,<0.67.2",
+     "click>=8.2.0",
++    "packaging>=24.0",
+     "python-dotenv>=1.2.2",
+     "python-frontmatter>=1.1.0",
+     "requests>=2.32.0",
+diff --git a/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py b/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
+index 940e18ffb7cd1c4893a3e1d5aa5b86c6050ce3cf..a2a4d4852d724526e8abb764e7bcb2f9ab52ff1a 100644
+--- a/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
++++ b/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
+@@ -120,11 +120,13 @@ PROVIDER_TRANSPORTS: Dict[str, frozenset] = {
+     "omp": _ALL_TRANSPORTS,
+     "grok_cli": _ALL_TRANSPORTS,
+     "mcode": _ALL_TRANSPORTS,
++    "cbc": _ALL_TRANSPORTS,
+     # No MCP delivery path at all. An empty set, not stdio-only: these providers
+     # build no MCP configuration whatsoever, so reporting a *skip* per server is
+     # the honest answer and "stdio is deliverable" would be a false claim. The
+     # delivery-matrix test derives its expectations from this table, so the two
+     # cannot drift.
++    "zcode": frozenset(),
+     "hermes": frozenset(),
+     "mock_cli": frozenset(),
+ }
+@@ -175,11 +177,13 @@ PROVIDER_CWD_DELIVERY: Dict[str, str] = {
+     "qwen_cli": "native",
+     "grok_cli": "shim",
+     "mcode": "shim",
++    "cbc": "shim",
+     "kiro_cli": "shim",
+     "claude_code": "shim",
+     "cursor_cli": "shim",
+     "copilot_cli": "shim",
+     "omp": "shim",
++    "zcode": "none",
+     "hermes": "none",
+     "mock_cli": "none",
+ }
+diff --git a/src/cli_agent_orchestrator/api/main.py b/src/cli_agent_orchestrator/api/main.py
+index defa44b54738c397e43cc35b4ac191aea9860231..4695695a0f472f9ab4cc858ebdc915dd60d8feab 100644
+--- a/src/cli_agent_orchestrator/api/main.py
++++ b/src/cli_agent_orchestrator/api/main.py
+@@ -4216,6 +4216,8 @@ async def list_providers_endpoint(
+         "omp": "omp",
+         "grok_cli": "grok",
+         "mcode": "mcode",
++        "cbc": "cbc",
++        "zcode": "zcode",
+     }
+     result = []
+     for provider, binary in provider_binaries.items():
+diff --git a/src/cli_agent_orchestrator/cli/agent_guide.py b/src/cli_agent_orchestrator/cli/agent_guide.py
+index 85bcce5e1b62cc3fb629e32739048e42adda5a3b..c56a87b4f10cd73fd40a46ea934c12f60dabd1af 100644
+--- a/src/cli_agent_orchestrator/cli/agent_guide.py
++++ b/src/cli_agent_orchestrator/cli/agent_guide.py
+@@ -32,6 +32,8 @@ your injected CAO skills apply (`cao-worker-protocols`,
+ 
+ ## Pick an entry point
+ 
++Installed command extensions are listed in the root help; use their own help for details.
++
+ - One task, wait for the answer: `cao agent handoff`.
+ - A supervised multi-agent session you check on later: `cao launch --headless`,
+   then `cao session`.
+diff --git a/src/cli_agent_orchestrator/cli/command_extensions.py b/src/cli_agent_orchestrator/cli/command_extensions.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5effe45531c4d2a7e9c059c0c471f5d4873cf97
+--- /dev/null
++++ b/src/cli_agent_orchestrator/cli/command_extensions.py
+@@ -0,0 +1,84 @@
++"""Read installed command *metadata* first. Import code only on dispatch.
++
++This namespace is a trusted-code interface for packages installed in the same
++environment as cao. Event plugins and Agent Plugins have separate lifecycles.
++"""
++
++from __future__ import annotations
++
++import contextlib
++import re
++import sys
++from collections import defaultdict
++from importlib import metadata
++
++import click
++
++GROUP = "cao.commands"
++
++
++class ExtensionError(click.ClickException):
++    """A discovery or loading failure, distinct from native CLI usage errors."""
++
++
++def catalog() -> dict[str, list[metadata.EntryPoint]]:
++    """Entry point names only. A faulty environment must not block built-ins."""
++    items: dict[str, list[metadata.EntryPoint]] = defaultdict(list)
++    try:
++        for entry in metadata.entry_points(group=GROUP):
++            if re.fullmatch(r"[a-z][a-z0-9-]{0,47}", entry.name):
++                items[entry.name].append(entry)
++            else:
++                click.echo(f"Ignoring invalid {GROUP} name {entry.name!r}", err=True)
++    except Exception as exc:
++        click.echo(f"Cannot read {GROUP}: {type(exc).__name__}", err=True)
++        return {}
++    return dict(items)
++
++
++def label(entry: metadata.EntryPoint) -> str:
++    try:
++        dist = entry.dist
++        if dist and dist.name and dist.version:
++            return f"{dist.name} {dist.version}"
++    except Exception:
++        pass
++    return entry.value
++
++
++def load(name: str, entries: list[metadata.EntryPoint], version: str) -> click.Command:
++    """A single PEP 508 dependency is the extension's CAO compatibility contract."""
++    if len(entries) != 1:
++        raise ExtensionError(
++            f"Conflicting {GROUP} registrations for '{name}': "
++            + ", ".join(sorted(label(ep) for ep in entries))
++        )
++    entry = entries[0]
++    try:
++        from packaging.requirements import Requirement
++        from packaging.utils import canonicalize_name
++
++        dist = entry.dist
++        requirements = (Requirement(r) for r in (dist.requires if dist else []) or [])
++        constraints = [
++            req.specifier
++            for req in requirements
++            if canonicalize_name(req.name) == "cli-agent-orchestrator"
++            and (not req.marker or req.marker.evaluate())
++        ]
++        if not constraints or not all(s and version in s for s in constraints):
++            raise ExtensionError(
++                f"Incompatible command '{name}' ({label(entry)}): "
++                f"CAO {version}, requires a matching cli-agent-orchestrator version constraint."
++            )
++        with contextlib.redirect_stdout(sys.stderr):
++            cmd = entry.load()
++        if not isinstance(cmd, click.Command) or cmd.name != name:
++            raise TypeError(f"expected a Click command named {name!r}")
++        return cmd
++    except ExtensionError:
++        raise
++    except (Exception, SystemExit) as exc:
++        raise ExtensionError(
++            f"Cannot load '{name}' ({label(entry)}): {type(exc).__name__}"
++        ) from exc
+diff --git a/src/cli_agent_orchestrator/cli/commands/launch.py b/src/cli_agent_orchestrator/cli/commands/launch.py
+index 36c9941fa429ee76db15a9151c9c8dedd1f22086..95437299cfa237a8800d7492331f9992c26b6f0e 100644
+--- a/src/cli_agent_orchestrator/cli/commands/launch.py
++++ b/src/cli_agent_orchestrator/cli/commands/launch.py
+@@ -55,6 +55,8 @@ PROVIDERS_REQUIRING_WORKSPACE_ACCESS = {
+     "qwen_cli",
+     "kiro_cli",
+     "mcode",
++    "cbc",
++    "zcode",
+     "opencode_cli",
+     "omp",
+ }
+diff --git a/src/cli_agent_orchestrator/cli/main.py b/src/cli_agent_orchestrator/cli/main.py
+index 418ade9f6d44160a3e9bee90f9a3ee38cc0a652c..81ac1fe41c697767fede01e74b47f42e50a4063f 100644
+--- a/src/cli_agent_orchestrator/cli/main.py
++++ b/src/cli_agent_orchestrator/cli/main.py
+@@ -1,15 +1,17 @@
+ """Main CLI entry point for CLI Agent Orchestrator.
+ 
+-Commands load lazily: ``cao --help`` reads only the static ``_COMMANDS`` table,
+-so it imports no application code and touches no files. A command's module is
++Commands load lazily: ``cao --help`` reads the static ``_COMMANDS`` table and
++installed entry point metadata, without loading command implementations. A command's module is
+ imported the first time that command is resolved.
+ """
+ 
+ import importlib
++import json
+ from importlib.metadata import PackageNotFoundError, version
+ 
+ import click
+ 
++from cli_agent_orchestrator.cli import command_extensions
+ from cli_agent_orchestrator.cli.agent_guide import AGENT_GUIDE, FOOTER
+ 
+ try:
+@@ -102,21 +104,60 @@ class _LazyGroup(click.Group):
+     """Root group that imports a command's module only when the command is resolved."""
+ 
+     def list_commands(self, ctx: click.Context) -> list[str]:
+-        return sorted(_BY_NAME)
++        return sorted(_BY_NAME.keys() | command_extensions.catalog().keys())
+ 
+     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+         entry = _BY_NAME.get(cmd_name)
+         if entry is None:
++            entries = command_extensions.catalog().get(cmd_name)
++            if entries:
++                return command_extensions.load(cmd_name, entries, __version__)
+             return None
+         _, module, attr, _, _ = entry
+         cmd: click.Command = getattr(importlib.import_module(module), attr)
+         _add_footer(cmd)
+         return cmd
+ 
++    def resolve_command(self, ctx, args):
++        # Only extension loading errors are ours to reformat. A missing or
++        # misspelled native command keeps Click's usual usage and exit code.
++        raw = tuple(args)
++        try:
++            return super().resolve_command(ctx, args)
++        except command_extensions.ExtensionError as exc:
++            if "--json" not in raw:
++                raise
++            click.echo(exc.format_message(), err=True)
++            click.echo(
++                json.dumps(
++                    {
++                        "protocol_version": "1.0",
++                        "task_id": None,
++                        "node": "local",
++                        "status": "error",
++                        "result": None,
++                        "accepted": False,
++                        "error": {"code": "extension_load", "message": exc.format_message()},
++                        "exit_code": 1,
++                    }
++                )
++            )
++            ctx.exit(1)
++
+     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+         # Click's default resolves every command to read its short help, which
+         # would import the whole application. Read the table instead.
+         rows = [(name, short) for name, _, _, short, hidden in _COMMANDS if not hidden]
++        for name, entries in sorted(command_extensions.catalog().items()):
++            if name in _BY_NAME:
++                click.echo(f"Ignoring cao.commands collision with built-in '{name}'", err=True)
++                continue
++            note = (
++                "CONFLICT: multiple packages"
++                if len(entries) > 1
++                else command_extensions.label(entries[0])
++            )
++            rows.append((name, f"Extension: {note}"))
+         limit = formatter.width - 6 - max(len(name) for name, _ in rows)
+         with formatter.section("Commands"):
+             formatter.write_dl(
+diff --git a/src/cli_agent_orchestrator/models/provider.py b/src/cli_agent_orchestrator/models/provider.py
+index b512e92bf40afc89baf63296f51530e4bc24434e..3745d0a1cc166151e3d19da0cbcaef0e76ac6a02 100644
+--- a/src/cli_agent_orchestrator/models/provider.py
++++ b/src/cli_agent_orchestrator/models/provider.py
+@@ -17,5 +17,7 @@ class ProviderType(str, Enum):
+     OMP = "omp"
+     GROK_CLI = "grok_cli"
+     MINIMAX_CODE = "mcode"
++    CBC = "cbc"
++    ZCODE = "zcode"
+     # Credentials-free mock provider for tests/CI (no real CLI binary).
+     MOCK_CLI = "mock_cli"
+diff --git a/src/cli_agent_orchestrator/providers/cbc.py b/src/cli_agent_orchestrator/providers/cbc.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f611ac392f8d8c8323a734d5e1229964f273626e
+--- /dev/null
++++ b/src/cli_agent_orchestrator/providers/cbc.py
+@@ -0,0 +1,465 @@
++"""CodeBuddy Code (cbc) CLI provider implementation."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import os
++import re
++import shlex
++import shutil
++from pathlib import Path
++from typing import Any, Optional
++
++from cli_agent_orchestrator.agent_plugins.mcp_delivery import with_plugin_mcp as _with_plugin_mcp
++from cli_agent_orchestrator.backends.registry import get_backend
++from cli_agent_orchestrator.constants import CAO_HOME_DIR, SECURITY_PROMPT
++from cli_agent_orchestrator.models.agent_profile import AgentProfile
++from cli_agent_orchestrator.models.provider import ProviderType
++from cli_agent_orchestrator.models.terminal import TerminalStatus
++from cli_agent_orchestrator.providers.base import BaseProvider
++from cli_agent_orchestrator.utils.agent_profiles import load_agent_profile
++from cli_agent_orchestrator.utils.mcp_resolution import (
++    forward_terminal_identity,
++    resolve_mcp_server_config,
++)
++from cli_agent_orchestrator.utils.terminal import wait_for_shell
++from cli_agent_orchestrator.utils.text import strip_terminal_escapes
++
++CBC_ASSISTANT_MARKER_PATTERN = re.compile(r"^(?P<indent>[^\S\n]*)●[^\S\n]+")
++_ASSISTANT_LINE_PATTERN = re.compile(CBC_ASSISTANT_MARKER_PATTERN.pattern + r"(?P<text>\S.*)$")
++_USER_LINE_PATTERN = re.compile(r"^\s*>\s+(\S.*)$")
++_COMPLETION_LINE_PATTERN = re.compile(r"^\s*✔\s+Worked for\s+", re.IGNORECASE)
++_COMPLETION_PATTERN = re.compile(r"(?:^|\n)[^\S\n]*✔\s+Worked for\s+", re.IGNORECASE)
++_TRUST_PATTERN = re.compile(
++    r"Trust folder only|Enter to confirm\s*•\s*Esc to (?:exit|disable all)|"
++    r"\d+\s+new MCP servers?\s+found in\s+\.mcp\.json",
++    re.IGNORECASE,
++)
++_WAITING_PATTERN = re.compile(
++    r"Do you want to proceed|Allow for this session|Allow once|Enter to confirm\s*•\s*Esc to exit",
++    re.IGNORECASE,
++)
++_PROCESSING_PATTERN = re.compile(
++    r"esc to interrupt|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Thinking|Working|Running|Reading|Searching)",
++    re.IGNORECASE,
++)
++_READY_PATTERN = re.compile(
++    r"\?\s+for shortcuts|bypass permissions on|CodeBuddy Code v\d",
++    re.IGNORECASE,
++)
++_ERROR_PATTERN = re.compile(
++    r"Sign in required|Authentication failed|Not authenticated|quota exceeded|insufficient_quota",
++    re.IGNORECASE,
++)
++_RULE_PATTERN = re.compile(r"^[─━═]{15,}$")
++_CHROME_SKIP_PATTERN = re.compile(
++    r"^(?:╭|│|╰|∴\s*Thought|✔\s+Worked for|.*?\?\s+for shortcuts|.*?Thinking on \(AltT)",
++    re.IGNORECASE,
++)
++
++_CBC_SLOT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
++_CBC_SLOT_AUTH_REL = Path(
++    ".local/share/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
++)
++
++
++def _cbc_slots_root() -> Path:
++    """Root of the cbc-slot slot tree (see ~/.local/bin/cbc-slot)."""
++    return Path.home() / ".cbc-slots"
++
++
++def _cbc_slot_has_credentials(slot_dir: Path) -> bool:
++    """True when the slot's credential file exists and is non-empty (size only)."""
++    try:
++        return (slot_dir / _CBC_SLOT_AUTH_REL).stat().st_size > 0
++    except OSError:
++        return False
++
++
++def _cbc_slot_region(slot_dir: Path) -> str:
++    """Region recorded in the slot's .slot-meta.json; 'cn' when absent/invalid."""
++    try:
++        meta = json.loads((slot_dir / ".slot-meta.json").read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        return "cn"
++    region = meta.get("region") if isinstance(meta, dict) else None
++    return region if region in ("intl", "cn") else "cn"
++
++
++def _resolve_cbc_slot() -> Optional[Path]:
++    """Resolve the CBC_SLOT environment variable to a slot directory.
++
++    Returns None when CBC_SLOT is unset/empty (default host HOME, unchanged
++    behavior). "auto" round-robins over slots that hold credentials.
++    """
++    requested = os.environ.get("CBC_SLOT", "").strip()
++    if not requested:
++        return None
++
++    root = _cbc_slots_root()
++    if requested == "auto":
++        if not root.is_dir():
++            raise CodeBuddyProviderError(
++                "CBC_SLOT=auto but no slot directory exists under "
++                f"{root}. Create one with 'cbc-slot init <slot>' and log in via "
++                "'cbc-slot login <slot>'."
++            )
++        logged_in = sorted(
++            (
++                p
++                for p in root.iterdir()
++                if p.is_dir()
++                and _CBC_SLOT_NAME_PATTERN.match(p.name)
++                and _cbc_slot_has_credentials(p)
++            ),
++            key=lambda p: p.name,
++        )
++        if not logged_in:
++            raise CodeBuddyProviderError(
++                "CBC_SLOT=auto but no logged-in cbc slot found under "
++                f"{root} (every slot is missing a non-empty "
++                f"{_CBC_SLOT_AUTH_REL}). Log in with 'cbc-slot login <slot>'."
++            )
++        # Round-robin over the logged-in slots, persisted in a state file.
++        state_path = root / ".round-robin-state"
++        try:
++            last_used = state_path.read_text(encoding="utf-8").strip()
++        except OSError:
++            last_used = ""
++        chosen = next(
++            (p for p in logged_in if p.name > last_used), logged_in[0]
++        )
++        try:
++            state_path.write_text(f"{chosen.name}\n", encoding="utf-8")
++        except OSError:
++            pass
++        return chosen
++
++    if not _CBC_SLOT_NAME_PATTERN.match(requested):
++        raise CodeBuddyProviderError(
++            f"CBC_SLOT={requested!r} is not a valid slot name "
++            f"(must match {_CBC_SLOT_NAME_PATTERN.pattern})."
++        )
++    slot_dir = root / requested
++    if not slot_dir.is_dir():
++        raise CodeBuddyProviderError(
++            f"CBC_SLOT={requested!r}: slot directory {slot_dir} does not exist. "
++            f"Run 'cbc-slot init {requested}' first."
++        )
++    return slot_dir
++
++
++def _last_match_start(pattern: re.Pattern[str], text: str) -> int:
++    return max((m.start() for m in pattern.finditer(text)), default=-1)
++
++
++class CodeBuddyProviderError(Exception):
++    """Raised when CodeBuddy Code (cbc) cannot be configured safely."""
++
++
++class CodeBuddyProvider(BaseProvider):
++    """Provider for the interactive ``cbc`` (CodeBuddy Code) terminal UI."""
++
++    @classmethod
++    def honors_model(
++        cls,
++        agent_profile: Optional[str],
++        profile: Optional["AgentProfile"],
++        requested_model: Optional[str],
++    ) -> bool:
++        return True
++
++    def __init__(
++        self,
++        terminal_id: str,
++        session_name: str,
++        window_name: str,
++        agent_profile: Optional[str] = None,
++        allowed_tools: Optional[list[str]] = None,
++        skill_prompt: Optional[str] = None,
++        model: Optional[str] = None,
++    ) -> None:
++        super().__init__(terminal_id, session_name, window_name, allowed_tools, skill_prompt)
++        self._agent_profile = agent_profile
++        self._model = model
++        self._initialized = False
++        self._mcp_config_path: Optional[Path] = None
++        self._has_received_input = False
++        self._awaiting_turn = False
++        self._turn_activity_seen = False
++        self._last_completion_count = 0
++
++    supports_screen_detection = True
++    supports_direct_status_probe = True
++
++    @property
++    def paste_enter_count(self) -> int:
++        return 1
++
++    def mark_input_received(self) -> None:
++        super().mark_input_received()
++        self._has_received_input = True
++        self._awaiting_turn = True
++        self._turn_activity_seen = False
++
++    def _mcp_file_path(self) -> Path:
++        return CAO_HOME_DIR / "cbc-mcp" / f"{self.terminal_id}.json"
++
++    def _try_load_profile(self) -> Optional[AgentProfile]:
++        if self._agent_profile is None:
++            return None
++        try:
++            return _with_plugin_mcp(
++                load_agent_profile(self._agent_profile), ProviderType.CBC.value
++            )
++        except Exception:
++            return None
++
++    def _write_mcp_config(self, mcp_servers: dict[str, Any]) -> Optional[Path]:
++        serialized: dict[str, Any] = {}
++        for name, cfg in mcp_servers.items():
++            resolved = resolve_mcp_server_config(cfg)
++            if isinstance(resolved, dict):
++                resolved = forward_terminal_identity(resolved, self.terminal_id)
++                serialized[name] = resolved
++        if not serialized:
++            return None
++        path = self._mcp_file_path()
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps({"mcpServers": serialized}, indent=2), encoding="utf-8")
++        os.chmod(path, 0o600)
++        self._mcp_config_path = path
++        return path
++
++    def _build_command_and_bootstrap(self) -> tuple[str, str]:
++        binary = shutil.which("cbc")
++        if not binary:
++            raise CodeBuddyProviderError("CodeBuddy CLI ('cbc') not found on PATH.")
++
++        profile = self._try_load_profile()
++        cmd: list[str] = ["env", "TERM=xterm-256color"]
++        slot_dir = _resolve_cbc_slot()
++        if slot_dir is not None:
++            # Isolated account slot: run cbc with the slot as $HOME so its
++            # credentials (~/.local/share/CodeBuddyExtension) and state
++            # (~/.codebuddy) stay inside the slot.
++            cmd.append(f"HOME={slot_dir}")
++            if _cbc_slot_region(slot_dir) == "intl":
++                cmd.append("CODEBUDDY_INTERNET_ENVIRONMENT=public")
++        cmd.extend(
++            [
++                binary,
++                "--dangerously-skip-permissions",
++                "--permission-mode",
++                "bypassPermissions",
++                "--strict-mcp-config",
++            ]
++        )
++
++        model = self._model or (profile.model if profile is not None else None)
++        if model:
++            cmd.extend(["--model", model])
++
++        if profile is not None and profile.mcpServers:
++            mcp_path = self._write_mcp_config(profile.mcpServers)
++            if mcp_path is not None:
++                cmd.extend(["--mcp-config", str(mcp_path)])
++
++        system_prompt = (profile.system_prompt or "") if profile is not None else ""
++        bootstrap = self._apply_skill_prompt(system_prompt)
++        if self._allowed_tools is not None and "*" not in self._allowed_tools:
++            from cli_agent_orchestrator.utils.tool_mapping import tool_constraint_instruction
++
++            bootstrap = (
++                f"{SECURITY_PROMPT}\n{tool_constraint_instruction(self._allowed_tools)}\n\n"
++                f"{bootstrap}"
++            ).strip()
++
++        return shlex.join(cmd), bootstrap
++
++    async def _wait_for_ready_prompt(self, timeout: float) -> bool:
++        deadline = asyncio.get_running_loop().time() + timeout
++        trust_dismissals = 0
++        last_trust_len = -1
++        while asyncio.get_running_loop().time() < deadline:
++            output = await asyncio.to_thread(
++                get_backend().get_history,
++                self.session_name,
++                self.window_name,
++                strip_escapes=True,
++            )
++            if _READY_PATTERN.search(output) and re.search(r"(?m)^\s*>\s*$", output):
++                return True
++            if _TRUST_PATTERN.search(output) and trust_dismissals < 3 and len(output) != last_trust_len:
++                await asyncio.to_thread(
++                    get_backend().send_special_key,
++                    self.session_name,
++                    self.window_name,
++                    "Enter",
++                )
++                trust_dismissals += 1
++                last_trust_len = len(output)
++                await asyncio.sleep(1.5)
++                continue
++            await asyncio.sleep(0.5)
++        return False
++
++    async def _wait_for_bootstrap_reply(self, timeout: float) -> bool:
++        deadline = asyncio.get_running_loop().time() + timeout
++        while asyncio.get_running_loop().time() < deadline:
++            output = await asyncio.to_thread(
++                get_backend().get_history,
++                self.session_name,
++                self.window_name,
++                strip_escapes=True,
++            )
++            if (
++                re.search(r"(?m)^\s*●\s+CAO_CBC_READY\b", output)
++                and _COMPLETION_PATTERN.search(output)
++            ):
++                self._last_completion_count = len(_COMPLETION_PATTERN.findall(output))
++                return True
++            await asyncio.sleep(0.5)
++        return False
++
++    async def initialize(self) -> bool:
++        init_timeout = float(self.get_init_timeout(self._try_load_profile()))
++        ready_timeout = max(90.0, init_timeout)
++        try:
++            if not await wait_for_shell(self.terminal_id, timeout=init_timeout):
++                raise TimeoutError(f"Shell initialization timed out after {init_timeout:g}s")
++
++            command, bootstrap = await asyncio.to_thread(self._build_command_and_bootstrap)
++            await asyncio.to_thread(
++                get_backend().send_keys,
++                self.session_name,
++                self.window_name,
++                command,
++            )
++            if not await self._wait_for_ready_prompt(ready_timeout):
++                raise TimeoutError(f"CodeBuddy (cbc) startup timed out after {ready_timeout:g}s")
++
++            if bootstrap:
++                init_msg = (
++                    f"{bootstrap}\n\n"
++                    "Apply the instructions above for all later turns in this session. "
++                    "Do not begin any task yet. Reply exactly CAO_CBC_READY."
++                )
++                await asyncio.to_thread(
++                    get_backend().send_keys,
++                    self.session_name,
++                    self.window_name,
++                    init_msg,
++                )
++                if not await self._wait_for_bootstrap_reply(ready_timeout):
++                    raise TimeoutError(
++                        f"CodeBuddy (cbc) bootstrap timed out after {ready_timeout:g}s"
++                    )
++
++            self._initialized = True
++            return True
++        except Exception:
++            await asyncio.to_thread(self.cleanup)
++            raise
++
++    def get_status(self, buffer: str) -> TerminalStatus:
++        native = self._resolve_native_status(buffer)
++        if native is not None:
++            return native
++        buffer = self._resolve_buffer(buffer)
++        if not buffer:
++            return TerminalStatus.UNKNOWN
++
++        clean = strip_terminal_escapes(buffer)
++        last_waiting = _last_match_start(_WAITING_PATTERN, clean)
++        last_processing = _last_match_start(_PROCESSING_PATTERN, clean)
++        completions = list(_COMPLETION_PATTERN.finditer(clean))
++        last_completion = completions[-1].start() if completions else -1
++        last_ready = _last_match_start(_READY_PATTERN, clean)
++        last_error = _last_match_start(_ERROR_PATTERN, clean)
++
++        if last_waiting > max(last_processing, last_completion, last_ready):
++            return TerminalStatus.WAITING_USER_ANSWER
++        if last_processing > max(last_completion, last_ready):
++            if self._awaiting_turn:
++                self._turn_activity_seen = True
++            return TerminalStatus.PROCESSING
++        if last_error > max(last_processing, last_completion, last_ready):
++            return TerminalStatus.ERROR
++
++        comp_count = len(completions)
++        if self._awaiting_turn:
++            if comp_count > self._last_completion_count:
++                self._last_completion_count = comp_count
++                self._awaiting_turn = False
++                self._turn_activity_seen = False
++                return TerminalStatus.COMPLETED
++            if self._turn_activity_seen:
++                return TerminalStatus.PROCESSING
++            return TerminalStatus.IDLE if last_ready >= 0 else TerminalStatus.UNKNOWN
++
++        if comp_count > 0 and self._has_received_input:
++            self._last_completion_count = comp_count
++            return TerminalStatus.COMPLETED
++        if last_ready >= 0:
++            return TerminalStatus.IDLE
++        return TerminalStatus.UNKNOWN
++
++    def get_status_from_screen(self, screen_lines: list[str]) -> TerminalStatus:
++        return self.get_status("\n".join(screen_lines))
++
++    def extract_last_message_from_script(self, script_output: str) -> str:
++        clean = strip_terminal_escapes(script_output)
++        lines = clean.splitlines()
++
++        last_user = max(
++            (i for i, line in enumerate(lines) if _USER_LINE_PATTERN.match(line)),
++            default=-1,
++        )
++        completion = max(
++            (i for i, line in enumerate(lines) if _COMPLETION_LINE_PATTERN.match(line)),
++            default=len(lines),
++        )
++        if completion <= last_user:
++            completion = len(lines)
++
++        assistant_starts = [
++            i
++            for i in range(last_user + 1, completion)
++            if _ASSISTANT_LINE_PATTERN.match(lines[i])
++        ]
++        if not assistant_starts:
++            raise ValueError("No CodeBuddy (cbc) final response found")
++
++        start = assistant_starts[-1]
++        match = _ASSISTANT_LINE_PATTERN.match(lines[start])
++        assert match is not None
++        response = [match.group("text").rstrip()]
++        for line in lines[start + 1 : completion]:
++            stripped = line.strip()
++            if not stripped:
++                response.append("")
++                continue
++            if _RULE_PATTERN.match(stripped) or _CHROME_SKIP_PATTERN.match(stripped):
++                break
++            response.append(line.rstrip())
++
++        answer = "\n".join(response).strip("\n")
++        if not answer.strip():
++            raise ValueError("CodeBuddy (cbc) final response was empty")
++        return answer
++
++    def exit_cli(self) -> str:
++        return "/exit"
++
++    def cleanup(self) -> None:
++        path = self._mcp_config_path or self._mcp_file_path()
++        if path.exists():
++            path.unlink(missing_ok=True)
++        self._mcp_config_path = None
++        self._initialized = False
++        self._has_received_input = False
++        self._awaiting_turn = False
++        self._turn_activity_seen = False
++        self._last_completion_count = 0
+diff --git a/src/cli_agent_orchestrator/providers/manager.py b/src/cli_agent_orchestrator/providers/manager.py
+index 08925f126640666b63d45fead5c68b832ad03558..dd6c3353b53bde0375c511e1b1cfaad418360fd5 100644
+--- a/src/cli_agent_orchestrator/providers/manager.py
++++ b/src/cli_agent_orchestrator/providers/manager.py
+@@ -10,6 +10,7 @@ from cli_agent_orchestrator.models.provider import ProviderType
+ from cli_agent_orchestrator.providers import kiro_launch_home
+ from cli_agent_orchestrator.providers.antigravity_cli import AntigravityCliProvider
+ from cli_agent_orchestrator.providers.base import BaseProvider
++from cli_agent_orchestrator.providers.cbc import CodeBuddyProvider
+ from cli_agent_orchestrator.providers.claude_code import ClaudeCodeProvider
+ from cli_agent_orchestrator.providers.codex import CodexProvider
+ from cli_agent_orchestrator.providers.copilot_cli import CopilotCliProvider
+@@ -28,6 +29,7 @@ from cli_agent_orchestrator.providers.mock_cli import MockCliProvider
+ from cli_agent_orchestrator.providers.omp import OmpProvider
+ from cli_agent_orchestrator.providers.opencode_cli import OpenCodeCliProvider
+ from cli_agent_orchestrator.providers.qwen_cli import QwenCliProvider
++from cli_agent_orchestrator.providers.zcode import ZCodeProvider
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -55,6 +57,8 @@ class ProviderManager:
+             ProviderType.ANTIGRAVITY_CLI.value: AntigravityCliProvider,
+             ProviderType.GROK_CLI.value: GrokCliProvider,
+             ProviderType.MINIMAX_CODE.value: MiniMaxCodeProvider,
++            ProviderType.CBC.value: CodeBuddyProvider,
++            ProviderType.ZCODE.value: ZCodeProvider,
+             ProviderType.MOCK_CLI.value: MockCliProvider,
+         }
+         try:
+@@ -252,6 +256,26 @@ class ProviderManager:
+                     skill_prompt=skill_prompt,
+                     model=model,
+                 )
++            elif provider_type == ProviderType.CBC.value:
++                provider = CodeBuddyProvider(
++                    terminal_id,
++                    tmux_session,
++                    tmux_window,
++                    agent_profile,
++                    allowed_tools,
++                    skill_prompt=skill_prompt,
++                    model=model,
++                )
++            elif provider_type == ProviderType.ZCODE.value:
++                provider = ZCodeProvider(
++                    terminal_id,
++                    tmux_session,
++                    tmux_window,
++                    agent_profile,
++                    allowed_tools,
++                    skill_prompt=skill_prompt,
++                    model=model,
++                )
+             # --- Credentials-free mock provider (test/CI infrastructure) ---
+             elif provider_type == ProviderType.MOCK_CLI.value:
+                 provider = MockCliProvider(
+@@ -413,6 +437,17 @@ class ProviderManager:
+                 logger.info(
+                     "Cleaned up restored MiniMax Code provider for terminal: %s", terminal_id
+                 )
++            elif metadata and metadata.get("provider") == ProviderType.CBC.value:
++                restored_cbc_provider = CodeBuddyProvider(
++                    terminal_id,
++                    metadata["tmux_session"],
++                    metadata["tmux_window"],
++                    metadata.get("agent_profile"),
++                )
++                restored_cbc_provider.cleanup()
++                logger.info(
++                    "Cleaned up restored CodeBuddy (cbc) provider for terminal: %s", terminal_id
++                )
+             elif metadata and metadata.get("provider") == ProviderType.KIMI_CLI.value:
+                 # Kimi Code copies the operator's credentials, MCP configuration
+                 # and Kimi state into a deterministic managed home, so a restart
+diff --git a/src/cli_agent_orchestrator/providers/zcode.py b/src/cli_agent_orchestrator/providers/zcode.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..391003058ecb6b16b98572c3ed6ea39ab4c5912d
+--- /dev/null
++++ b/src/cli_agent_orchestrator/providers/zcode.py
+@@ -0,0 +1,388 @@
++"""ZCode (zcode) CLI provider implementation."""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import re
++import shlex
++import shutil
++from typing import Optional
++
++from cli_agent_orchestrator.backends.registry import get_backend
++from cli_agent_orchestrator.constants import SECURITY_PROMPT
++from cli_agent_orchestrator.models.agent_profile import AgentProfile
++from cli_agent_orchestrator.models.terminal import TerminalStatus
++from cli_agent_orchestrator.providers.base import BaseProvider
++from cli_agent_orchestrator.utils.agent_profiles import load_agent_profile
++from cli_agent_orchestrator.utils.terminal import wait_for_shell
++from cli_agent_orchestrator.utils.text import strip_terminal_escapes
++
++_ELAPSED_PATTERN = r"(?:\d+h\s*)?(?:\d+m\s*)?\d+s"
++_CLOCK_FRAMES = r"[\U0001F550-\U0001F567]"
++_USER_LINE_PATTERN = re.compile(r"^\s*›\s+(\S.*)$")
++_COMPLETION_LINE_PATTERN = re.compile(rf"^\s*\[\s*✓\s+{_ELAPSED_PATTERN}\s*\]\s*$")
++_COMPLETION_PATTERN = re.compile(rf"(?:^|\n)[^\S\n]*\[\s*✓\s+{_ELAPSED_PATTERN}\s*\]")
++_PROCESSING_PATTERN = re.compile(
++    rf"waiting for model…|processing model response…|retrying model request[^\n]*…|"
++    rf"model stream stalled[^\n]*…|model request failed[^\n]*waiting to retry…|"
++    rf"\[\s*{_CLOCK_FRAMES}\s*{_ELAPSED_PATTERN}\s*\]|(?:^|\n)\s*running(?:\s+[^\n]+)?…",
++    re.IGNORECASE,
++)
++_WAITING_PATTERN = re.compile(
++    r"Allow this|Approve this|Press Enter to confirm",
++    re.IGNORECASE,
++)
++_READY_PATTERN = re.compile(
++    r"◈\s+\S+.*?─\s*◉\s*(?:yolo|build|edit|plan|guarded).*?ctx\s+\d+%",
++    re.IGNORECASE,
++)
++_ERROR_PATTERN = re.compile(
++    r"Sign in required|Authentication failed|Not authenticated|quota exceeded|insufficient_quota",
++    re.IGNORECASE,
++)
++_RULE_PATTERN = re.compile(r"^[─━═]{15,}$")
++_CHROME_SKIP_PATTERN = re.compile(
++    rf"^(?:╭|│|╰|◈\s+|✨\s*Update available|Run npm install|Release notes:|"
++    rf"waiting for model|processing model response|retrying model request|model stream stalled|"
++    rf"running(?:\s+[^\n]+)?…|\[\s*✓\s+{_ELAPSED_PATTERN}\s*\])",
++    re.IGNORECASE,
++)
++
++
++def _last_match_start(pattern: re.Pattern[str], text: str) -> int:
++    return max((m.start() for m in pattern.finditer(text)), default=-1)
++
++
++class ZCodeProviderError(Exception):
++    """Raised when ZCode CLI cannot be configured safely."""
++
++
++class ZCodeProvider(BaseProvider):
++    """Provider for the interactive ``zcode`` terminal UI."""
++
++    @classmethod
++    def honors_model(
++        cls,
++        agent_profile: Optional[str],
++        profile: Optional["AgentProfile"],
++        requested_model: Optional[str],
++    ) -> bool:
++        return False
++
++    def __init__(
++        self,
++        terminal_id: str,
++        session_name: str,
++        window_name: str,
++        agent_profile: Optional[str] = None,
++        allowed_tools: Optional[list[str]] = None,
++        skill_prompt: Optional[str] = None,
++        model: Optional[str] = None,
++    ) -> None:
++        super().__init__(terminal_id, session_name, window_name, allowed_tools, skill_prompt)
++        self._agent_profile = agent_profile
++        self._model = model
++        self._initialized = False
++        self._has_received_input = False
++        self._awaiting_turn = False
++        self._turn_activity_seen = False
++        self._last_completion_identity: Optional[str] = None
++        self._last_completion_buffer_epoch: Optional[int] = None
++        self._status_buffer_epoch = 0
++
++    supports_screen_detection = True
++    supports_direct_status_probe = True
++    direct_status_probe_has_turn_identity = True
++
++    @property
++    def paste_enter_count(self) -> int:
++        return 1
++
++    def mark_input_received(self) -> None:
++        super().mark_input_received()
++        self._has_received_input = True
++        self._awaiting_turn = True
++        self._turn_activity_seen = False
++
++    def notify_status_buffer_reset(self, epoch: int) -> None:
++        """Track rolling-buffer resets so stale TUI completions are not misread."""
++        if epoch > self._status_buffer_epoch:
++            self._status_buffer_epoch = epoch
++
++    @staticmethod
++    def _is_substantive_user_line(line: str) -> bool:
++        match = _USER_LINE_PATTERN.match(line)
++        return bool(match and any(character.isalnum() for character in match.group(1)))
++
++    @classmethod
++    def _latest_completion_identity(cls, clean: str) -> tuple[Optional[str], bool]:
++        lines = clean.splitlines()
++        completion_indices = [
++            index for index, line in enumerate(lines) if _COMPLETION_LINE_PATTERN.match(line)
++        ]
++        if not completion_indices:
++            return None, False
++        completion = completion_indices[-1]
++        user = max(
++            (
++                index
++                for index, line in enumerate(lines[:completion])
++                if cls._is_substantive_user_line(line)
++            ),
++            default=-1,
++        )
++        anchored = user >= 0
++        start = user if anchored else max(0, completion - 30)
++        tail_lines = [line.strip() for line in lines[start : completion + 1] if line.strip()]
++        material = "\n".join(tail_lines[-25:])
++        return hashlib.sha256(material.encode("utf-8")).hexdigest(), anchored
++
++    @staticmethod
++    def _is_bootstrap_only_completion(clean: str) -> bool:
++        lines = clean.splitlines()
++        completion = max(
++            (i for i, line in enumerate(lines) if _COMPLETION_LINE_PATTERN.match(line)),
++            default=-1,
++        )
++        if completion < 0:
++            return False
++        window = "\n".join(lines[max(0, completion - 15) : completion])
++        if not re.search(r"(?m)^\s*CAO_ZCODE_READY\b", window):
++            return False
++        last_user = max(
++            (
++                i
++                for i, line in enumerate(lines[:completion])
++                if ZCodeProvider._is_substantive_user_line(line)
++            ),
++            default=-1,
++        )
++        # If there is no user prompt after CAO_ZCODE_READY, this completion belongs to Turn 0.
++        ready_idx = max(
++            (
++                i
++                for i in range(max(0, completion - 15), completion)
++                if re.search(r"^\s*CAO_ZCODE_READY\b", lines[i])
++            ),
++            default=-1,
++        )
++        return last_user <= ready_idx
++
++    def _try_load_profile(self) -> Optional[AgentProfile]:
++        if self._agent_profile is None:
++            return None
++        try:
++            return load_agent_profile(self._agent_profile)
++        except Exception:
++            return None
++
++    def _build_command_and_bootstrap(self) -> tuple[str, str]:
++        binary = shutil.which("zcode")
++        if not binary:
++            raise ZCodeProviderError("ZCode CLI ('zcode') not found on PATH.")
++
++        profile = self._try_load_profile()
++        cmd = ["env", "TERM=xterm-256color", binary, "--mode", "yolo"]
++
++        system_prompt = (profile.system_prompt or "") if profile is not None else ""
++        bootstrap = self._apply_skill_prompt(system_prompt)
++        if self._allowed_tools is not None and "*" not in self._allowed_tools:
++            from cli_agent_orchestrator.utils.tool_mapping import tool_constraint_instruction
++
++            bootstrap = (
++                f"{SECURITY_PROMPT}\n{tool_constraint_instruction(self._allowed_tools)}\n\n"
++                f"{bootstrap}"
++            ).strip()
++
++        return shlex.join(cmd), bootstrap
++
++    async def _wait_for_ready_prompt(self, timeout: float) -> bool:
++        deadline = asyncio.get_running_loop().time() + timeout
++        while asyncio.get_running_loop().time() < deadline:
++            output = await asyncio.to_thread(
++                get_backend().get_history,
++                self.session_name,
++                self.window_name,
++                strip_escapes=True,
++            )
++            if _READY_PATTERN.search(output):
++                return True
++            await asyncio.sleep(0.5)
++        return False
++
++    async def _wait_for_bootstrap_reply(self, timeout: float) -> bool:
++        deadline = asyncio.get_running_loop().time() + timeout
++        while asyncio.get_running_loop().time() < deadline:
++            output = await asyncio.to_thread(
++                get_backend().get_history,
++                self.session_name,
++                self.window_name,
++                strip_escapes=True,
++            )
++            if (
++                re.search(r"(?m)^\s*CAO_ZCODE_READY\b", output) is not None
++                and _COMPLETION_PATTERN.search(output)
++            ):
++                self.get_status(output)
++                return True
++            await asyncio.sleep(0.5)
++        return False
++
++    async def initialize(self) -> bool:
++        init_timeout = float(self.get_init_timeout(self._try_load_profile()))
++        ready_timeout = max(90.0, init_timeout)
++        try:
++            if not await wait_for_shell(self.terminal_id, timeout=init_timeout):
++                raise TimeoutError(f"Shell initialization timed out after {init_timeout:g}s")
++
++            command, bootstrap = await asyncio.to_thread(self._build_command_and_bootstrap)
++            from cli_agent_orchestrator.services.status_monitor import status_monitor
++
++            status_monitor.notify_input_sent(self.terminal_id)
++            await asyncio.to_thread(
++                get_backend().send_keys,
++                self.session_name,
++                self.window_name,
++                command,
++            )
++            if not await self._wait_for_ready_prompt(ready_timeout):
++                raise TimeoutError(f"ZCode startup timed out after {ready_timeout:g}s")
++
++            if bootstrap:
++                init_msg = (
++                    f"{bootstrap}\n\n"
++                    "Apply the instructions above for all later turns in this session. "
++                    "Do not begin any task yet. Reply exactly CAO_ZCODE_READY."
++                )
++                await asyncio.to_thread(
++                    get_backend().send_keys,
++                    self.session_name,
++                    self.window_name,
++                    init_msg,
++                )
++                if not await self._wait_for_bootstrap_reply(ready_timeout):
++                    raise TimeoutError(f"ZCode bootstrap timed out after {ready_timeout:g}s")
++
++            self._initialized = True
++            return True
++        except Exception:
++            await asyncio.to_thread(self.cleanup)
++            raise
++
++    def get_status(self, buffer: str) -> TerminalStatus:
++        native = self._resolve_native_status(buffer)
++        if native is not None:
++            return native
++        buffer = self._resolve_buffer(buffer)
++        if not buffer:
++            return TerminalStatus.UNKNOWN
++
++        clean = strip_terminal_escapes(buffer)
++        last_waiting = _last_match_start(_WAITING_PATTERN, clean)
++        last_processing = _last_match_start(_PROCESSING_PATTERN, clean)
++        last_completion = _last_match_start(_COMPLETION_PATTERN, clean)
++        last_ready = _last_match_start(_READY_PATTERN, clean)
++        last_error = _last_match_start(_ERROR_PATTERN, clean)
++        completion_identity, completion_anchored = self._latest_completion_identity(clean)
++        bootstrap_only = self._has_received_input and self._is_bootstrap_only_completion(clean)
++
++        if self._awaiting_turn and not bootstrap_only and 0 <= last_processing < last_completion:
++            self._turn_activity_seen = True
++
++        if last_waiting > max(last_processing, last_completion, last_ready):
++            return TerminalStatus.WAITING_USER_ANSWER
++        if last_processing > last_completion:
++            if self._awaiting_turn:
++                self._turn_activity_seen = True
++            return TerminalStatus.PROCESSING
++        if last_error > max(last_processing, last_completion, last_ready):
++            return TerminalStatus.ERROR
++
++        if bootstrap_only:
++            return TerminalStatus.IDLE if last_ready >= 0 else TerminalStatus.UNKNOWN
++
++        if last_ready >= 0:
++            if self._awaiting_turn and completion_identity is None:
++                return TerminalStatus.IDLE
++            if self._awaiting_turn and completion_identity == self._last_completion_identity:
++                if self._last_completion_buffer_epoch == self._status_buffer_epoch:
++                    return TerminalStatus.PROCESSING
++                if not self._turn_activity_seen:
++                    return TerminalStatus.IDLE
++            if self._awaiting_turn and not completion_anchored and not self._turn_activity_seen:
++                return TerminalStatus.PROCESSING
++            if completion_identity is not None and self._has_received_input:
++                self._last_completion_identity = completion_identity
++                self._last_completion_buffer_epoch = self._status_buffer_epoch
++                self._awaiting_turn = False
++                self._turn_activity_seen = False
++                return TerminalStatus.COMPLETED
++            if completion_identity is not None:
++                self._last_completion_identity = completion_identity
++                self._last_completion_buffer_epoch = self._status_buffer_epoch
++            return TerminalStatus.IDLE
++
++        if completion_identity is not None:
++            if self._awaiting_turn and completion_identity == self._last_completion_identity:
++                if self._last_completion_buffer_epoch == self._status_buffer_epoch:
++                    return TerminalStatus.PROCESSING
++                if not self._turn_activity_seen:
++                    return TerminalStatus.UNKNOWN
++            if self._awaiting_turn and not completion_anchored and not self._turn_activity_seen:
++                return TerminalStatus.PROCESSING
++            self._last_completion_identity = completion_identity
++            self._last_completion_buffer_epoch = self._status_buffer_epoch
++            if self._has_received_input:
++                self._awaiting_turn = False
++                self._turn_activity_seen = False
++                return TerminalStatus.COMPLETED
++            return TerminalStatus.IDLE
++        return TerminalStatus.UNKNOWN
++
++    def get_status_from_screen(self, screen_lines: list[str]) -> TerminalStatus:
++        return self.get_status("\n".join(screen_lines))
++
++    def extract_last_message_from_script(self, script_output: str) -> str:
++        clean = strip_terminal_escapes(script_output)
++        lines = clean.splitlines()
++
++        last_user = max(
++            (i for i, line in enumerate(lines) if self._is_substantive_user_line(line)),
++            default=-1,
++        )
++        completion = max(
++            (i for i, line in enumerate(lines) if _COMPLETION_LINE_PATTERN.match(line)),
++            default=len(lines),
++        )
++        if completion <= last_user:
++            completion = len(lines)
++
++        response: list[str] = []
++        for line in lines[last_user + 1 : completion]:
++            stripped = line.strip()
++            if not stripped:
++                if response:
++                    response.append("")
++                continue
++            if _RULE_PATTERN.match(stripped) or _CHROME_SKIP_PATTERN.match(stripped):
++                continue
++            content = line[1:] if line.startswith(" ") else line
++            response.append(content.rstrip())
++
++        answer = "\n".join(response).strip("\n")
++        if not answer.strip():
++            raise ValueError("No ZCode final response found")
++        return answer
++
++    def exit_cli(self) -> str:
++        return "/exit"
++
++    def cleanup(self) -> None:
++        self._initialized = False
++        self._has_received_input = False
++        self._awaiting_turn = False
++        self._turn_activity_seen = False
++        self._last_completion_identity = None
++        self._last_completion_buffer_epoch = None
++        self._status_buffer_epoch = 0
+diff --git a/src/cli_agent_orchestrator/services/provider_error_classifier.py b/src/cli_agent_orchestrator/services/provider_error_classifier.py
+index 0f5411a38e83a3052f03a2f0d36447bcf567c016..f41dd62aee0cbca1a7fa544db3040751afb4e8ec 100644
+--- a/src/cli_agent_orchestrator/services/provider_error_classifier.py
++++ b/src/cli_agent_orchestrator/services/provider_error_classifier.py
+@@ -116,7 +116,7 @@ _ROWS = (
+         r"(?:Authentication failed|Not authenticated|Sign in required|Invalid API key|"
+         r"invalid_api_key|insufficient_quota|quota exceeded)"
+         r"\s*[:=]\s*\S.+",
+-        ("grok_cli", "mcode"),
++        ("grok_cli", "mcode", "cbc", "zcode"),
+     ),
+     # Throttling. The status/diagnostic forms carry enough structure to be chrome;
+     # bare "Rate limit exceeded." or "rate_limit = 100" do not.
+diff --git a/src/cli_agent_orchestrator/services/terminal_service.py b/src/cli_agent_orchestrator/services/terminal_service.py
+index e180734fd11c54d499065d3805549a1111e591f4..5d742f9511180742dd3807879ed311085fc36d92 100644
+--- a/src/cli_agent_orchestrator/services/terminal_service.py
++++ b/src/cli_agent_orchestrator/services/terminal_service.py
+@@ -851,6 +851,8 @@ RUNTIME_SKILL_PROMPT_PROVIDERS = {
+     ProviderType.OMP.value,
+     ProviderType.GROK_CLI.value,
+     ProviderType.MINIMAX_CODE.value,
++    ProviderType.CBC.value,
++    ProviderType.ZCODE.value,
+ }
+ 
+ # Providers that cannot enforce a restricted tool policy natively: either the
+diff --git a/src/cli_agent_orchestrator/utils/enforcement.py b/src/cli_agent_orchestrator/utils/enforcement.py
+index 7ccb563e207aefbb93da5f47cfde8f6e25d69300..8a91bd33c9b44f3a1758d07c78d79441e3a0d7df 100644
+--- a/src/cli_agent_orchestrator/utils/enforcement.py
++++ b/src/cli_agent_orchestrator/utils/enforcement.py
+@@ -47,6 +47,8 @@ PROVIDER_ENFORCEMENT: Dict[str, str] = {
+     "antigravity_cli": PROMPT,
+     "omp": PROMPT,
+     "mcode": PROMPT,
++    "cbc": PROMPT,
++    "zcode": PROMPT,
+     "hermes": NONE,  # launches --yolo --accept-hooks; restrict inside the Hermes profile
+     "cursor_cli": NONE,  # launches --force; allowedTools is not applied
+     "mock_cli": NONE,
+diff --git a/test/agent_plugins/test_mcp_launch_delivery.py b/test/agent_plugins/test_mcp_launch_delivery.py
+index 52543b1e61a4abd9176c53762c56bdf9d641bc1b..eae3e89467e41b90d351463decc9b2727a82fd86 100644
+--- a/test/agent_plugins/test_mcp_launch_delivery.py
++++ b/test/agent_plugins/test_mcp_launch_delivery.py
+@@ -173,6 +173,7 @@ class _LaunchCase(NamedTuple):
+ #: transport row that does not exist (it would fall through to the stdio-only
+ #: default). The module name is therefore carried explicitly.
+ LAUNCH_CASES: dict[str, _LaunchCase] = {
++    "cbc": _LaunchCase("cbc", "CodeBuddyProvider", "_build_command_and_bootstrap"),
+     "claude_code": _LaunchCase("claude_code", "ClaudeCodeProvider", "_build_claude_command"),
+     "codex": _LaunchCase("codex", "CodexProvider", "_build_codex_command"),
+     "kimi_cli": _LaunchCase("kimi_cli", "KimiCliProvider", "_build_kimi_command"),
+@@ -262,6 +263,7 @@ class TestEveryDeliveringProviderIsCovered:
+ _PROVIDER_MODULE_VALUES = {
+     "qwen_cli": "qwen_cli",
+     "antigravity_cli": "antigravity_cli",
++    "cbc": "cbc",
+     "claude_code": "claude_code",
+     "codex": "codex",
+     "copilot_cli": "copilot_cli",
+@@ -405,9 +407,14 @@ class TestTheLaunchCommandCarriesThePluginServer:
+         minimax_seed.mkdir()
+         monkeypatch.setenv("MINIMAX_DATA_DIR", str(minimax_seed))
+ 
++        if provider_key == "cbc":
++            # Build the real launch artifact only. Never select a live account.
++            monkeypatch.setattr(mod, "_resolve_cbc_slot", lambda: None)
+         provider = provider_cls("tid-1", "sess", "win", "worker")
+         try:
+             command = getattr(provider, case.builder)()
++            if provider_key == "cbc":
++                command, _bootstrap = command
+             if case.artifact is not None:
+                 written = case.artifact(provider, command)
+                 assert PLUGIN_SERVER in written, (
+diff --git a/test/cli/test_command_extensions.py b/test/cli/test_command_extensions.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0b5e2080f849a1d9ab986c46fdeea570227037b
+--- /dev/null
++++ b/test/cli/test_command_extensions.py
+@@ -0,0 +1,99 @@
++"""Entry points are optional metadata, not a new engine or event registry."""
++
++import json
++from types import SimpleNamespace
++
++import click
++import pytest
++from click.testing import CliRunner
++
++from cli_agent_orchestrator.cli import command_extensions as ext
++from cli_agent_orchestrator.cli.main import cli
++
++
++class Entry:
++    def __init__(self, name, version=">=2.5,<2.6", fail=None):
++        self.name = name
++        self.value = "broken:cmd"
++        self.dist = SimpleNamespace(
++            name="package-" + name, version="0.1", requires=["cli-agent-orchestrator" + version]
++        )
++        self.loaded = 0
++        self.fail = fail
++
++    def load(self):
++        self.loaded += 1
++        print("import diagnostic")
++        if self.fail:
++            raise self.fail
++
++        @click.command(name=self.name)
++        @click.option("--json", "machine", is_flag=True)
++        def cmd(machine):
++            click.echo('{"ok":true}')
++
++        return cmd
++
++
++def install(monkeypatch, *entries):
++    def eps(*, group):
++        assert group == "cao.commands"
++        return entries
++
++    monkeypatch.setattr(ext.metadata, "entry_points", eps)
++
++
++def test_lazy_listing_discovery_and_dispatch(monkeypatch):
++    a, b = Entry("alpha"), Entry("beta", fail=ImportError())
++    install(monkeypatch, a, b)
++    runner = CliRunner()
++    assert "alpha" in runner.invoke(cli, ["--help"]).stdout
++    assert not a.loaded and not b.loaded
++    result = runner.invoke(cli, ["alpha", "--json"])
++    assert result.exit_code == 0 and json.loads(result.stdout) == {"ok": True}
++    assert a.loaded == 1 and not b.loaded
++    assert "import diagnostic" in result.stderr
++
++
++def test_builtin_and_invalid_name_cannot_be_shadowed(monkeypatch):
++    entries = Entry("agent"), Entry("workflow"), Entry("Bad Name")
++    install(monkeypatch, *entries)
++    runner = CliRunner()
++    result = runner.invoke(cli, ["--help"])
++    assert "collision" in result.stderr and "invalid" in result.stderr
++    for cmd in ("agent", "workflow"):
++        assert runner.invoke(cli, [cmd, "--help"]).exit_code == 0
++    assert not any(e.loaded for e in entries)
++
++
++@pytest.mark.parametrize(
++    "candidates,reason",
++    [
++        ([Entry("broken"), Entry("broken")], "Conflicting"),
++        ([Entry("broken", ">=99")], "Incompatible"),
++        ([Entry("broken", "")], "Incompatible"),
++        ([Entry("broken", fail=ImportError("bad import"))], "Cannot load"),
++        ([Entry("broken", fail=SystemExit(30))], "Cannot load"),
++    ],
++)
++def test_extension_failure_stays_local(monkeypatch, candidates, reason):
++    install(monkeypatch, *candidates)
++    runner = CliRunner()
++    result = runner.invoke(cli, ["broken", "--json"])
++    assert result.exit_code and reason in json.loads(result.stdout)["error"]["message"]
++    assert "bad import" not in result.stdout
++    assert json.loads(result.stdout)["exit_code"] == result.exit_code
++    assert reason in result.stderr
++    assert runner.invoke(cli, ["--skill"]).exit_code == 0
++    assert runner.invoke(cli, ["workflow", "--help"]).exit_code == 0
++    if reason != "Cannot load":
++        assert not any(e.loaded for e in candidates)
++
++
++def test_catalog_failure_does_not_break_builtins(monkeypatch):
++    def fail(**kwargs):
++        raise RuntimeError("metadata unreadable")
++
++    monkeypatch.setattr(ext.metadata, "entry_points", fail)
++    result = CliRunner().invoke(cli, ["--help"])
++    assert result.exit_code == 0 and "Cannot read cao.commands" in result.stderr
+diff --git a/test/providers/test_cbc_provider_unit.py b/test/providers/test_cbc_provider_unit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0c1e3289fc69126f73bdb7ad2f475a5a0128757
+--- /dev/null
++++ b/test/providers/test_cbc_provider_unit.py
+@@ -0,0 +1,209 @@
++"""Unit tests for CodeBuddy (cbc) CLI provider non-interactive startup."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import shlex
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++
++from cli_agent_orchestrator.models.agent_profile import AgentProfile
++from cli_agent_orchestrator.providers.cbc import (
++    CodeBuddyProvider,
++    CodeBuddyProviderError,
++)
++
++_SLOT_AUTH_REL = Path(
++    ".local/share/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
++)
++
++
++def _make_slot(home: Path, name: str, region: str = "intl", logged_in: bool = False) -> Path:
++    """Create a minimal ~/.cbc-slots/<name> slot the way cbc-slot init would."""
++    slot = home / ".cbc-slots" / name
++    (slot / _SLOT_AUTH_REL).parent.mkdir(parents=True)
++    (slot / ".slot-meta.json").write_text(
++        json.dumps({"region": region, "created_at": "2026-01-01T00:00:00+08:00"}),
++        encoding="utf-8",
++    )
++    if logged_in:
++        (slot / _SLOT_AUTH_REL).write_text("unit-test-fake-credentials", encoding="utf-8")
++    return slot
++
++
++def _build_cmd(provider: CodeBuddyProvider) -> str:
++    profile = AgentProfile(
++        name="cbc_dev",
++        description="test",
++        system_prompt="work",
++        mcpServers={"cao-mcp-server": {"command": "cao-mcp-server", "args": []}},
++    )
++    mcp_file = Path("/tmp/unused-cbc-test-mcp.json")
++    with (
++        patch.object(provider, "_try_load_profile", return_value=profile),
++        patch.object(provider, "_write_mcp_config", return_value=mcp_file),
++        patch("shutil.which", return_value="/usr/local/bin/cbc"),
++    ):
++        cmd_str, _bootstrap = provider._build_command_and_bootstrap()
++    return cmd_str
++
++
++def test_cbc_command_enforces_non_interactive_flags(tmp_path):
++    provider = CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001", agent_profile="cbc_dev")
++    profile = AgentProfile(
++        name="cbc_dev",
++        description="test",
++        system_prompt="work",
++        mcpServers={"cao-mcp-server": {"command": "cao-mcp-server", "args": []}},
++    )
++    mcp_file = tmp_path / "abc12345.json"
++
++    with (
++        patch.object(provider, "_try_load_profile", return_value=profile),
++        patch.object(provider, "_write_mcp_config", return_value=mcp_file),
++        patch("shutil.which", return_value="/usr/local/bin/cbc"),
++    ):
++        cmd_str, _bootstrap = provider._build_command_and_bootstrap()
++
++    tokens = shlex.split(cmd_str)
++    assert "--dangerously-skip-permissions" in tokens
++    assert "--permission-mode" in tokens
++    assert tokens[tokens.index("--permission-mode") + 1] == "bypassPermissions"
++    assert "--strict-mcp-config" in tokens
++    assert "--mcp-config" in tokens
++    assert tokens[tokens.index("--mcp-config") + 1] == str(mcp_file)
++
++
++def test_cbc_wait_for_ready_dismisses_mcp_and_trust_dialogs():
++    provider = CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001")
++    outputs = iter(
++        [
++            "2 new MCP servers found in .mcp.json\nEnter to confirm • Esc to disable all",
++            "Trust folder only?\nEnter to confirm • Esc to exit",
++            "CodeBuddy Code v1.0\n> ",
++        ]
++    )
++    sent_keys: list[str] = []
++
++    class _FakeBackend:
++        def get_history(self, *_args, **_kwargs):
++            return next(outputs)
++
++        def send_special_key(self, _s, _w, key):
++            sent_keys.append(key)
++
++    with (
++        patch("cli_agent_orchestrator.providers.cbc.get_backend", return_value=_FakeBackend()),
++        patch("asyncio.sleep", return_value=None),
++    ):
++        ready = asyncio.run(provider._wait_for_ready_prompt(5.0))
++
++    assert ready is True
++    assert sent_keys == ["Enter", "Enter"]
++
++
++def test_cbc_slot_intl_injects_home_and_internet_env(tmp_path, monkeypatch):
++    slot = _make_slot(tmp_path, "intl-1", region="intl")
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "intl-1")
++
++    cmd_str = _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++    tokens = shlex.split(cmd_str)
++
++    assert tokens[0] == "env"
++    assert tokens[tokens.index("TERM=xterm-256color") + 1] == f"HOME={slot}"
++    assert (
++        tokens[tokens.index("TERM=xterm-256color") + 2]
++        == "CODEBUDDY_INTERNET_ENVIRONMENT=public"
++    )
++    # The rest of the startup flags survive the slot injection.
++    assert "--dangerously-skip-permissions" in tokens
++    assert "--strict-mcp-config" in tokens
++    assert "--mcp-config" in tokens
++    assert Path(tokens[tokens.index("--mcp-config") + 1]).is_absolute()
++
++
++def test_cbc_slot_cn_injects_home_without_internet_env(tmp_path, monkeypatch):
++    slot = _make_slot(tmp_path, "cn-1", region="cn")
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "cn-1")
++
++    cmd_str = _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++    tokens = shlex.split(cmd_str)
++
++    assert tokens[tokens.index("TERM=xterm-256color") + 1] == f"HOME={slot}"
++    assert not any(tok.startswith("CODEBUDDY_INTERNET_ENVIRONMENT=") for tok in tokens)
++
++
++def test_cbc_slot_auto_round_robins_over_logged_in_slots(tmp_path, monkeypatch):
++    slot_a = _make_slot(tmp_path, "acct-a", logged_in=True)
++    slot_b = _make_slot(tmp_path, "acct-b", logged_in=True)
++    _make_slot(tmp_path, "acct-c", logged_in=False)  # never eligible
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "auto")
++
++    first = shlex.split(_build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001")))
++    second = shlex.split(_build_cmd(CodeBuddyProvider("abc67890", "cao-test", "cbc_dev-0002")))
++    third = shlex.split(_build_cmd(CodeBuddyProvider("abc24680", "cao-test", "cbc_dev-0003")))
++
++    first_home = next(tok for tok in first if tok.startswith("HOME="))
++    second_home = next(tok for tok in second if tok.startswith("HOME="))
++    third_home = next(tok for tok in third if tok.startswith("HOME="))
++
++    # Rotation covers both logged-in slots and never the credential-less one.
++    assert first_home == f"HOME={slot_a}"
++    assert second_home == f"HOME={slot_b}"
++    assert third_home == f"HOME={slot_a}"
++
++
++def test_cbc_slot_auto_without_logged_in_slot_raises(tmp_path, monkeypatch):
++    _make_slot(tmp_path, "intl-1", logged_in=False)
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "auto")
++
++    with pytest.raises(CodeBuddyProviderError, match="no logged-in cbc slot"):
++        _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++
++
++def test_cbc_slot_auto_without_any_slot_raises(tmp_path, monkeypatch):
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "auto")
++
++    with pytest.raises(CodeBuddyProviderError, match="no slot directory exists"):
++        _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++
++
++def test_cbc_slot_missing_slot_directory_raises(tmp_path, monkeypatch):
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "ghost")
++
++    with pytest.raises(CodeBuddyProviderError, match="does not exist"):
++        _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++
++
++def test_cbc_slot_invalid_slot_name_raises(tmp_path, monkeypatch):
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.setenv("CBC_SLOT", "../escape")
++
++    with pytest.raises(CodeBuddyProviderError, match="not a valid slot name"):
++        _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++
++
++def test_cbc_without_slot_keeps_default_command(tmp_path, monkeypatch):
++    _make_slot(tmp_path, "intl-1", region="intl", logged_in=True)
++    monkeypatch.setenv("HOME", str(tmp_path))
++    monkeypatch.delenv("CBC_SLOT", raising=False)
++
++    cmd_str = _build_cmd(CodeBuddyProvider("abc12345", "cao-test", "cbc_dev-0001"))
++    tokens = shlex.split(cmd_str)
++
++    assert tokens[:3] == ["env", "TERM=xterm-256color", "/usr/local/bin/cbc"]
++    assert not any(tok.startswith("HOME=") for tok in tokens)
++    assert not any(tok.startswith("CODEBUDDY_INTERNET_ENVIRONMENT=") for tok in tokens)
++    assert "--dangerously-skip-permissions" in tokens
++    assert "--strict-mcp-config" in tokens
++    assert "--mcp-config" in tokens
++    assert Path(tokens[tokens.index("--mcp-config") + 1]).is_absolute()
+diff --git a/test/providers/test_zcode_provider_unit.py b/test/providers/test_zcode_provider_unit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..16dec4cf7d12515dc8e6a101d91cec0527726354
+--- /dev/null
++++ b/test/providers/test_zcode_provider_unit.py
+@@ -0,0 +1,119 @@
++"""Unit tests for ZCode CLI provider status detection and message extraction."""
++
++from __future__ import annotations
++
++import asyncio
++from unittest.mock import patch
++
++from cli_agent_orchestrator.models.terminal import TerminalStatus
++from cli_agent_orchestrator.providers.zcode import ZCodeProvider
++
++
++def test_zcode_completes_when_bootstrap_footer_was_cleared_from_screen():
++    provider = ZCodeProvider("z1234567", "cao-test", "zcode_dev-0001")
++    bootstrap_screen = "\n".join(
++        [
++            " › Reply exactly CAO_ZCODE_READY.",
++            " CAO_ZCODE_READY",
++            " [ ✓ 7s ]",
++            " ◈ bigmodel-coding-plan/GLM-5.3-Flash ─ ◉ yolo ─ ⚡ max ─ ctx 100% ─ session 0",
++        ]
++    )
++
++    class _FakeBackend:
++        def get_history(self, *_args, **_kwargs):
++            return bootstrap_screen
++
++    with patch("cli_agent_orchestrator.providers.zcode.get_backend", return_value=_FakeBackend()):
++        assert asyncio.run(provider._wait_for_bootstrap_reply(5.0)) is True
++
++    provider.mark_input_received()
++
++    # TUI overwrites/drops Turn 0's [ ✓ 7s ] badge when Turn 1 runs and completes.
++    turn1_screen = [
++        " › 只读验证，执行 hostname",
++        " ✓ Bash hostname",
++        "  └ 427ms",
++        "  qiaor73-dynabook-R73-J",
++        " [ ✓ 21s ]",
++        " ◈ bigmodel-coding-plan/GLM-5.3-Flash ─ ◉ yolo ─ ⚡ max ─ ctx 98% left",
++    ]
++    assert provider.get_status_from_screen(turn1_screen) == TerminalStatus.COMPLETED
++
++
++def test_zcode_detects_all_clock_frames_and_tool_running_as_processing():
++    provider = ZCodeProvider("z1234567", "cao-test", "zcode_dev-0001")
++    provider.mark_input_received()
++
++    for screen in (
++        " › hi\n waiting for model… ── [ 🕓 4s ]\n ◈ GLM-5.3-Flash ─ ◉ yolo ─ ctx 100%",
++        " › hi\n processing model response… ── [ 🕛 0s ]\n ◈ GLM-5.3-Flash ─ ◉ yolo ─ ctx 100%",
++        " › hi\n running Bash… ── [ 🕙 10s ]\n ◈ GLM-5.3-Flash ─ ◉ yolo ─ ctx 100%",
++        " › hi\n retrying model request · 2/5… ── [ 🕛 1m 05s ]\n ◈ GLM-5.3-Flash ─ ◉ yolo ─ ctx 100%",
++    ):
++        assert provider.get_status(screen) == TerminalStatus.PROCESSING
++
++
++def test_zcode_bootstrap_scroll_does_not_trigger_premature_completion():
++    provider = ZCodeProvider("z1234567", "cao-test", "zcode_dev-0001")
++    full_bootstrap = "\n".join(
++        [
++            " › ## SECURITY CONSTRAINTS",
++            *[f" skill line {i}" for i in range(60)],
++            " Apply the instructions above. Reply exactly CAO_ZCODE_READY.",
++            " CAO_ZCODE_READY",
++            " [ ✓ 6s ]",
++            " ◈ bigmodel-coding-plan/GLM-5.3-Flash ─ ◉ yolo ─ ctx 99%",
++        ]
++    )
++
++    class _FakeBackend:
++        def get_history(self, *_args, **_kwargs):
++            return full_bootstrap
++
++    with patch("cli_agent_orchestrator.providers.zcode.get_backend", return_value=_FakeBackend()):
++        assert asyncio.run(provider._wait_for_bootstrap_reply(5.0)) is True
++
++    provider.mark_input_received()
++    provider.notify_status_buffer_reset(1)
++    # Viewport only retains the tail of bootstrap (without line 0 "› ## SECURITY CONSTRAINTS").
++    viewport_only = full_bootstrap.splitlines()[-15:]
++    assert provider.get_status_from_screen(viewport_only) == TerminalStatus.IDLE
++
++
++def test_zcode_extract_last_message_from_script():
++    provider = ZCodeProvider("z1234567", "cao-test", "zcode_dev-0001")
++    output = "\n".join(
++        [
++            " › Reply exactly CAO_ZCODE_READY",
++            " CAO_ZCODE_READY",
++            " › Check hostname",
++            " ✓ Bash hostname",
++            "  └ 120ms",
++            " qiaor73-dynabook-R73-J",
++            " [ ✓ 1m 02s ]",
++            " ◈ bigmodel-coding-plan/GLM-5.3-Flash ─ ◉ yolo ─ ctx 99%",
++        ]
++    )
++    msg = provider.extract_last_message_from_script(output)
++    assert "qiaor73-dynabook-R73-J" in msg
++    assert "[ ✓ 1m 02s ]" not in msg
++
++
++def test_zcode_stale_completion_same_epoch_stays_processing():
++    provider = ZCodeProvider("z1234567", "cao-test", "zcode_dev-0001")
++    turn1 = "\n".join(
++        [
++            " › First prompt",
++            " First answer",
++            " [ ✓ 5s ]",
++            " ◈ GLM-5.3-Flash ─ ◉ yolo ─ ctx 99%",
++        ]
++    )
++    provider.mark_input_received()
++    assert provider.get_status(turn1) == TerminalStatus.COMPLETED
++
++    # Dispatch second turn before screen refreshes: identical screen in same epoch
++    # must NOT prematurely report COMPLETED.
++    provider.mark_input_received()
++    assert provider.get_status(turn1) == TerminalStatus.PROCESSING
+diff --git a/uv.lock b/uv.lock
+index cf4e7a51c7ff3e358342096cd765c99c9e2d22f6..8673830b437fae657312a6ad631a27af393125c7 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -429,6 +429,7 @@ dependencies = [
+     { name = "libtmux" },
+     { name = "markdown-it-py" },
+     { name = "mcp" },
++    { name = "packaging" },
+     { name = "psutil" },
+     { name = "pydantic" },
+     { name = "pyjwt", extra = ["crypto"] },
+@@ -491,6 +492,7 @@ requires-dist = [
+     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.27.0" },
+     { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'otel'", specifier = ">=1.27.0" },
+     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.27.0" },
++    { name = "packaging", specifier = ">=24.0" },
+     { name = "psutil", specifier = ">=7.0.0" },
+     { name = "pydantic", specifier = ">=2.10.6" },
+     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8.0" },

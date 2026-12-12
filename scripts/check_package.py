@@ -28,7 +28,7 @@ def invoke(
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     environment.pop("PYTHONPATH", None)
     environment.pop("PYTHONHOME", None)
-    environment.pop("CONTROL_MESH_T3_BINARY", None)
+    environment.pop("CONTROL_MESH_CAO_BIN", None)
     environment["PYTHONNOUSERSITE"] = "1"
     environment["PIP_NO_INDEX"] = "1"
     environment.update(extra_environment or {})
@@ -59,7 +59,7 @@ def main() -> None:
         expected = {
             "controlmesh/__init__.py", "controlmesh/__main__.py", "controlmesh/execution.py",
             "controlmesh/workflow.py", "controlmesh/closeout.py",
-            "controlmesh/t3.py", "controlmesh/verify.py",
+            "controlmesh/__main__.py", "controlmesh/verify.py",
         }
         if actual != expected or any(name.startswith("controlmesh_runtime/") for name in names):
             raise RuntimeError(f"Unexpected wheel code: {sorted(actual ^ expected)}")
@@ -85,9 +85,9 @@ def main() -> None:
         suffix = ".exe" if os.name == "nt" else ""
         cm = str(binary / f"cm{suffix}")
         invoke([python, "-I", "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)], root)
-        missing = invoke([cm], root, expected=127)
-        if "CONTROL_MESH_T3_BINARY" not in missing.stderr or "Traceback" in missing.stderr:
-            raise RuntimeError("Missing T3 runtime was not reported with an actionable error")
+        missing = invoke([cm], root, expected=127, extra_environment={"CONTROL_MESH_CAO_BIN": str(root / "missing-cao")})
+        if "CONTROL_MESH_CAO_BIN" not in missing.stderr or "Traceback" in missing.stderr:
+            raise RuntimeError("Missing CAO runtime was not reported with an actionable error")
         for command, arguments in (
             ("cm", ["--help"]), ("controlmesh", ["--version"]),
             ("cm-workflow", ["--help"]), ("cm-closeout", ["--help"]),
@@ -98,30 +98,6 @@ def main() -> None:
             invoke([cm, command, "--help"], root)
         invoke([cm, "bot"], root, expected=2)
         invoke([python, "-I", "-m", "pip", "check"], root)
-
-        # Opt in to the already installed, pinned upstream runtime. The default
-        # wheel gate never downloads T3 or starts a server/provider implicitly.
-        runtime_result = {"status": "not_requested", "opt_in": "CM_T3_TEST_BINARY"}
-        selected_runtime = os.environ.get("CM_T3_TEST_BINARY")
-        if selected_runtime:
-            runtime = Path(selected_runtime).expanduser().resolve(strict=True)
-            cache = Path(os.environ.get("CM_T3_TEST_CACHE", str(root / "t3-cache"))).expanduser()
-            cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-            runtime_environment = {
-                "CONTROL_MESH_T3_BINARY": str(runtime), "T3CODE_HOME": str(cache.resolve()),
-                "T3CODE_TELEMETRY_ENABLED": "false", "DO_NOT_TRACK": "1",
-                "T3CODE_OTEL_SDK_DISABLED": "true", "OTEL_SDK_DISABLED": "true",
-            }
-            version = invoke([cm, "t3", "--version"], root, extra_environment=runtime_environment)
-            pinned = json.loads((ROOT / "package.json").read_text())["dependencies"]["t3"]
-            if pinned not in version.stdout:
-                raise RuntimeError("Installed wheel did not invoke the pinned T3 version")
-            help_result = invoke(
-                [cm, "t3", "thread", "--help"], root, extra_environment=runtime_environment,
-            )
-            if any(command not in help_result.stdout for command in ("start", "send", "show", "list")):
-                raise RuntimeError("Installed wheel did not expose the upstream thread CLI")
-            runtime_result = {"status": "passed", "version": pinned, "model_turns_requested": 0}
 
         work = root / "project"
         work.mkdir()
@@ -187,7 +163,7 @@ def main() -> None:
         "wheel": wheel.name, "bytes": wheel.stat().st_size,
         "production_dependencies": 0, "installed_commands": len(project["scripts"]),
         "real_task": "passed", "false_success": "rejected",
-        "missing_t3_runtime": "rejected", "t3_runtime": runtime_result,
+        "missing_cao_runtime": "rejected", "cao_runtime": "covered by pinned CAO CI job",
         "independent_verification": "passed", "incorrect_existing_output": "rejected",
     }, indent=2))
 

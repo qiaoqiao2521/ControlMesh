@@ -94,28 +94,25 @@ jobs:
       - name: Install wheel without dependencies and run real tasks
         run: python scripts/check_package.py
 
-  t3-runtime:
-    name: Pinned T3 Code runtime
+  cao-runtime:
+    name: Pinned CAO and swarm command
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install the locked upstream runtime
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Start and check T3 Code with isolated state
-        run: npm run check:t3
+          version: ${{ env.UV_VERSION }}
+      - name: Reconstruct pinned source and check the CAO CLI
+        shell: bash
+        run: bash integrations/cao/bootstrap.sh "$RUNNER_TEMP/controlmesh-cao"
 
   ci-success:
     name: CI success
     if: ${{ always() && !cancelled() }}
-    needs: [ruff, test, build, t3-runtime]
+    needs: [ruff, test, build, cao-runtime]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -132,5 +129,5 @@ jobs:
           if not gates or failures:
               print(f"Required CI gates did not pass: {failures or 'no results'}")
               sys.exit(1)
-          print("T3 Code runtime and ControlMesh checks passed.")
+          print("CAO runtime and ControlMesh checks passed.")
           PY
