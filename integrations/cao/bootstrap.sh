@@ -20,5 +20,6 @@ git -C "$dest/source" apply "$here/0001-controlmesh-cao.patch"
 uv venv --python 3.11 "$dest/.venv"
 uv pip install --python "$dest/.venv/bin/python" "$dest/source" "$dest/source/extensions/cao-swarm"
 "$dest/.venv/bin/cao" --version
+"$dest/.venv/bin/cm" --help
 "$dest/.venv/bin/cao" swarm --help
 printf 'Installed in %s/.venv/bin (no service started).\n' "$dest"

@@ -1,5 +1,5 @@
 diff --git a/docs/feature-map/README.md b/docs/feature-map/README.md
-index 8293b89225198ae46128ba9dcf2c570c1537a2b1..0322bf0a618be004132a33c82d8fe2706251793a 100644
+index 8293b89..0322bf0 100644
 --- a/docs/feature-map/README.md
 +++ b/docs/feature-map/README.md
 @@ -80,6 +80,7 @@ first, then sessions and delegation, then the rest, and finally an end-to-end jo
@@ -12,11 +12,21 @@ index 8293b89225198ae46128ba9dcf2c570c1537a2b1..0322bf0a618be004132a33c82d8fe270
  
 diff --git a/docs/feature-map/command-extensions.md b/docs/feature-map/command-extensions.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..1485160549f8dd0a84bcf8777edee57228ced7bf
+index 0000000..8594982
 --- /dev/null
 +++ b/docs/feature-map/command-extensions.md
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,61 @@
 +# command-extensions
++
++## ControlMesh (CM)
++
++The installed `cm` alias and `cao swarm` share one receipt. Supply verbatim
++`original_request` separately from `goal`. Start, claim, submit and check do
++not release work. With no tester profile, `cm poll` runs the authorized check in
++a separate checkout. Only the originating coordinator can close a checked
++revision with all four fields. Re-read the evidence with `cm result`.
++An empty or sentinel terminal response cannot satisfy a synchronous handoff.
++Run the offline cases with `pytest extensions/cao-swarm/tests`.
 +
 +## What exists
 +
@@ -69,11 +79,24 @@ index 0000000000000000000000000000000000000000..1485160549f8dd0a84bcf8777edee572
 +  (`extensions/cao-swarm/src/cao_swarm/dispatch.py:129-212`).
 diff --git a/extensions/cao-swarm/README.md b/extensions/cao-swarm/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0504ebe777ba61bc12be7b2639d8f0919e0b706
+index 0000000..cc0dde9
 --- /dev/null
 +++ b/extensions/cao-swarm/README.md
-@@ -0,0 +1,94 @@
-+# cao-swarm 0.1.0｜用同一个任务号接回开发和验收
+@@ -0,0 +1,107 @@
++# ControlMesh（CM）｜用同一个任务号接回开发和验收
++
++日常用 `cm start` 和 `cm result`，`cao swarm` 保留为同一套命令的兼容写法。任务中 `original_request` 保留用户原话，`references` 可列原始文件位置，`goal` 写本轮目标。普通任务只需 `developer`。不指定 `tester` 时，在操作者一侧运行 `cm poll --task-id ID --json`，有新提交才在独立检出执行任务预先指定的 `acceptance.argv`。文件型交付在 `acceptance.artifacts` 逐项列相对路径。不能用空输出、NO RESPONSE 或只看上版报告代替当前证据。
++
++`stage` 区分 `started`、`claimed`、`produced` 和 `accepted`。终端就绪记为启动。开发终端用 `cm claim --task-id ID` 回执，已验证的提交也证明领取。`status` 另记故障、退回与等待。`ok` 只表示当前操作成功，正式发件须 `cm result` 回读且 `accepted=true`。测试和指定复核都完成后，原调度者核对原件并收工。
++
++```bash
++cm close --task-id "$ID" --round "$ROUND" --commit "$SHA" --decision ready \
++  --missing 无 --unverified 无 --verified '已在本轮独立检出运行 count([])，结果为 0'
++```
++
++交付判断选 `ready`、`sample` 或 `hold`。未做到、未验证、已核实必须填写。后两种判断保留缺口，不发布。新增派工用本扩展，主脑和受托技术负责人避免对同一人重复派单。
++
++MiniMax 是可选角色。任务里可以指定一个获准的替补，例如 `"fallbacks":{"developer":{"profile":"zcode_dev","provider":"zcode"}}`。也支持明确指定 CBC。外部操作者用 `cm poll` 检查，确认额度错误会停下当前角色，旧进程停写、工作树干净后按原任务和当前提交接手。无授权、未确认退出、未提交改动时只报告阻塞。普通 429 或超时不触发换人。
 +
 +这是一个独立 Python 包，不是一个新的模型 provider。发起者可以是脚本、任意有 shell 的 Agent 或兼容宿主。它们都在执行节点调用同一份 CLI/引擎，退出后不需要保留原始聊天。开发、测试、审查、视觉各自使用任务指定的 CAO 角色。人员、模型不固定，任务发起方也不是硬编码的“总监”。
 +
@@ -109,11 +132,11 @@ index 0000000000000000000000000000000000000000..c0504ebe777ba61bc12be7b2639d8f09
 +
 +## 执行、退回与审核
 +
-+- 每个角色可以指定 profile、provider、model、engine（后者只对 CAO 支持的引擎有效）。回执里的 model_honored 才能证明 provider 声称应用了模型参数。开发与测试必需；增加 reviewer 或 visual 即额外要求该角色审核。visual 必须提供 acceptance.artifacts 的相对文件列表。接受前和读取结果时核对文件大小、路径、SHA-256。视觉是否合格由指定审核者实际看图后签署，不用脚本替代。
++- 每个角色可以指定 profile、provider、model、engine（后者只对 CAO 支持的引擎有效）。回执里的 model_honored 才能证明 provider 声称应用了模型参数。开发必需，测试默认使用本地程序；增加 reviewer 或 visual 即额外要求该角色审核。visual 必须提供 acceptance.artifacts 的相对文件列表。接受前和读取结果时核对文件大小、路径、SHA-256。视觉是否合格由指定审核者实际看图后签署，不用脚本替代。
 +- 开发只在 `roles.developer.working_directory` 修改并提交。R1 必须是任务基线的后继提交；复测必须是上一轮的严格后继。测试归属另一个 worktree；提交时先核对其干净，再无强制覆盖地切到候选提交。
 +- 已绑定终端必须与对应的记录、会话和实例匹配。借用 CAO 现有 `assign`、原生 inbox、工具权限及同组发现规则，不伪造身份。需要自动互发时，使用已具备 `@cao-mcp-server`、`discovery`、所需执行与读写权限的角色。按任务独立分组，不覆盖已有异组。peer_delivery=operator_only 表示不能假设该角色可直接给同伴发消息，应由已授权的外部操作者运行显式步骤；不要在受管终端中取消身份变量。CLI 以本机文件和操作权限为信任边界，非多租户安全沙盒。
 +- 测试在自己的检出上执行预先指定的 argv。非零退出向**原开发终端**回传命令、退出码、失败摘要、提交 ID 和报告路径。要求提交新 commit，无法用 R1 旧结果证明 R2。测试启动异常、超时、候选或文件被修改，均不视为测试失败或验收通过。确认旧命令已经停止，排除环境问题后，才可对中断或无结论的测试显式 `check --retry`。
-+- 外部操作者也可在相同权限下显式驱动这些步骤。此时审计记录为 operator，而非伪称相应 AI 执行。每次审核都绑定角色、轮次和 commit。任何审核拒绝都会回原开发；所有指定审核通过才 accepted。
++- 外部操作者也可在相同权限下显式驱动这些步骤。此时审计记录为 operator，而非伪称相应 AI 执行。每次审核都绑定角色、轮次和 commit。任何审核拒绝都会回原开发；所有指定审核通过才进入 awaiting_closeout。
 +
 +```bash
 +# 在开发 worktree：先 commit，再执行
@@ -169,10 +192,10 @@ index 0000000000000000000000000000000000000000..c0504ebe777ba61bc12be7b2639d8f09
 +第一个验收脚本从两个 shell 同时提交，用真实 CAO 服务和上游 mock_cli 核对实际队伍、首条回显、旧结果拒绝、原生回归和 MCP 读回。第二个用独立的固定玩具脚本在两个 CAO 签发身份的终端运行，以验证实际 inbox 和两轮提交路径。这两项都不是 LLM 能力测试。
 diff --git a/extensions/cao-swarm/examples/acceptance.py b/extensions/cao-swarm/examples/acceptance.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e862b6492
+index 0000000..7be9e80
 --- /dev/null
 +++ b/extensions/cao-swarm/examples/acceptance.py
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,478 @@
 +"""Exercise real CAO/tmux with isolated state and CAO's deterministic mock_cli.
 +
 +Usage (from a checkout with both wheels installed):
@@ -235,7 +258,14 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +    transport = StdioTransport(command=command, args=[], env=env)
 +    async with Client(transport) as client:
 +        names = sorted(t.name for t in await client.list_tools())
-+        assert names == ["swarm_result", "swarm_start", "swarm_status"], names
++        assert names == [
++            "swarm_close",
++            "swarm_poll",
++            "swarm_reconcile",
++            "swarm_result",
++            "swarm_start",
++            "swarm_status",
++        ], names
 +        calls = {}
 +        for tool in ("swarm_status", "swarm_result"):
 +            answer = await client.call_tool(tool, {"task_id": tid})
@@ -249,13 +279,14 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +    task = {
 +        "node": "smoke",
 +        "working_directory": str(toy),
++        "original_request": "Return zero for the empty list.",
 +        "goal": "Fix count([])",
 +        "roles": {"developer": {"profile": "roundtrip"}, "tester": {"profile": "roundtrip"}},
 +        "acceptance": {
 +            "argv": [
 +                sys.executable,
 +                "-c",
-+                "from count import count; assert count([])==0, 'empty list should count zero'",
++                "from count import count; assert count([])==0, 'empty list should count zero'; print('empty count verified')",
 +            ]
 +        },
 +    }
@@ -271,6 +302,29 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +    end = time.monotonic() + 100
 +    while time.monotonic() < end:
 +        state = json.loads(path.read_text())
++        if state["status"] == "awaiting_closeout":
++            release = state["rounds"][-1]
++            command(
++                "cao",
++                "swarm",
++                "close",
++                "--task-id",
++                tid,
++                "--commit",
++                release["commit"],
++                "--round",
++                str(release["number"]),
++                "--decision",
++                "ready",
++                "--missing",
++                "none",
++                "--unverified",
++                "none",
++                "--verified",
++                "count([])=0",
++                "--json",
++            )
++            continue
 +        if state["accepted"] or state["error"] or list(root.glob("worker-*.error")):
 +            break
 +        if any(
@@ -474,13 +528,14 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +        task = {
 +            "node": "smoke",
 +            "working_directory": str(toy),
++            "original_request": "Return zero for the empty list.",
 +            "goal": "Fix count([])",
 +            "roles": {"developer": {"profile": "probe_echo"}, "tester": {"profile": "probe_echo"}},
 +            "acceptance": {
 +                "argv": [
 +                    sys.executable,
 +                    "-c",
-+                    "from count import count; assert count([])==0, 'empty list should count zero'",
++                    "from count import count; assert count([])==0, 'empty list should count zero'; print('empty count verified')",
 +                ]
 +            },
 +        }
@@ -554,6 +609,22 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +                    swarm("submit", "--commit", sha, expected=2)["error"]["code"]
 +                    == "stale_revision"
 +                )
++        assert reply["status"] == "awaiting_closeout"
++        swarm(
++            "close",
++            "--commit",
++            revisions[-1],
++            "--round",
++            "2",
++            "--decision",
++            "ready",
++            "--missing",
++            "none",
++            "--unverified",
++            "none",
++            "--verified",
++            "count([])=0",
++        )
 +        result = swarm("result")
 +        assert result["accepted"] and result["result"]["round"] == 2
 +        assert result["result"]["commit"] == revisions[-1]
@@ -605,7 +676,7 @@ index 0000000000000000000000000000000000000000..a747cb138f837397d24ed644082c681e
 +    run(args.output, args.port, args.native_only, args.bound_workers)
 diff --git a/extensions/cao-swarm/examples/bound_worker.py b/extensions/cao-swarm/examples/bound_worker.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb4c2e59477c7776110a945d1e9cd0ff0b0f5c3a
+index 0000000..cb4c2e5
 --- /dev/null
 +++ b/extensions/cao-swarm/examples/bound_worker.py
 @@ -0,0 +1,93 @@
@@ -704,35 +775,35 @@ index 0000000000000000000000000000000000000000..cb4c2e59477c7776110a945d1e9cd0ff
 +    main()
 diff --git a/extensions/cao-swarm/examples/task.json b/extensions/cao-swarm/examples/task.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..cf35a2b53da92937d6fd235f71ad128e567c23d3
+index 0000000..5aab0aa
 --- /dev/null
 +++ b/extensions/cao-swarm/examples/task.json
 @@ -0,0 +1,22 @@
 +{
 +  "node": "local",
 +  "working_directory": "/absolute/path/to/your/git/project",
++  "original_request": "Return zero for the empty list.",
 +  "goal": "Fix empty-list counting. Commit the candidate in the assigned CAO worktree.",
 +  "roles": {
 +    "developer": {
 +      "profile": "your-developer"
-+    },
-+    "tester": {
-+      "profile": "your-tester"
 +    }
 +  },
 +  "acceptance": {
 +    "argv": [
 +      "python",
 +      "-c",
-+      "from count import count; assert count([]) == 0, 'empty list should count zero'"
++      "from count import count; assert count([]) == 0, 'empty list should count zero'; print('count([])=0')"
 +    ],
 +    "timeout_seconds": 120,
-+    "artifacts": []
++    "artifacts": [
++      "count.py"
++    ]
 +  }
 +}
 diff --git a/extensions/cao-swarm/examples/wheel-lifecycle.sh b/extensions/cao-swarm/examples/wheel-lifecycle.sh
 new file mode 100644
-index 0000000000000000000000000000000000000000..1797e347c17e53fda31edefc8ab1e49122b551c1
+index 0000000..1797e34
 --- /dev/null
 +++ b/extensions/cao-swarm/examples/wheel-lifecycle.sh
 @@ -0,0 +1,51 @@
@@ -789,7 +860,7 @@ index 0000000000000000000000000000000000000000..1797e347c17e53fda31edefc8ab1e491
 +echo "PASS: clean wheels, hello discovery and removal, swarm dispatch and removal, native handoff after removal."
 diff --git a/extensions/cao-swarm/host/mcp.json b/extensions/cao-swarm/host/mcp.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..886125aa5d3fba21dabd9b7e874032d8d0407a3e
+index 0000000..886125a
 --- /dev/null
 +++ b/extensions/cao-swarm/host/mcp.json
 @@ -0,0 +1,10 @@
@@ -805,15 +876,15 @@ index 0000000000000000000000000000000000000000..886125aa5d3fba21dabd9b7e874032d8
 +}
 diff --git a/extensions/cao-swarm/host/plugin.json b/extensions/cao-swarm/host/plugin.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..7341740dfa22602c1ada393c722bdda3f60eea45
+index 0000000..6b93d36
 --- /dev/null
 +++ b/extensions/cao-swarm/host/plugin.json
 @@ -0,0 +1,12 @@
 +{
 +  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 +  "name": "cao-swarm",
-+  "version": "0.1.0",
-+  "description": "Use the installed cao-swarm strategy in the current CAO execution environment. Requires cao-swarm-mcp on PATH and a local CAO service.",
++  "version": "0.2.0",
++  "description": "ControlMesh (CM) dispatch and closeout via cao-swarm-mcp on the execution node.",
 +  "license": "Apache-2.0",
 +  "keywords": [
 +    "cao",
@@ -823,43 +894,36 @@ index 0000000000000000000000000000000000000000..7341740dfa22602c1ada393c722bdda3
 +}
 diff --git a/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md b/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..90dc4b238b0ac0881bd228f44f997ddbcd9ed874
+index 0000000..27ebbda
 --- /dev/null
 +++ b/extensions/cao-swarm/host/skills/cao-swarm/SKILL.md
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,12 @@
 +---
 +name: cao-swarm
-+description: Dispatch and read back a revision-tested CAO team on this execution node. Requires the cao-swarm companion package and a local CAO service.
++description: 用 ControlMesh（CM，兼容 CAO）派工、接回同一个任务、核验交付物并收工。
 +---
 +
-+Use the same request ID for retransmissions, never a new one to retry a timeout.
-+Read the node, absolute Git working directory, goal, profiles and explicit acceptance
-+argv from the operator. Do not infer permission to execute untrusted code.
++沿用 SpecMesh 的任务计划和原件。主脑负责范围与交付判断。普通任务一个执行人，难题可让技术负责人直接做。委派后只由一个人指挥，审核者可以阻止危险方法、报告缺陷，不能缩小目标。变更范围单独说明差额并征得明确授权。超时、继续、选项序号都不改变范围。
 +
-+1. Use swarm_start with those task fields and the supplied request_id.
-+   Preserve the returned task_id and node for whoever continues the task.
-+2. Read swarm_status without re-launching the team. On partial or unknown
-+   deliveries, inspect the receipt and use cao swarm reconcile on that node.
-+3. Call swarm_result. Only accepted=true and exit_code=0 mean business success.
-+   A passing test with review outstanding, a terminal marked completed, or a
-+   delivered message is not acceptance.
++1. 用固定 request_id 交给 CM。task 中填 node、working_directory（执行节点 Git 根目录）、original_request（原话）、references（有原图时列原件路径）、goal（范围、要保留的特征与明确豁免）、roles.developer.profile、acceptance.argv（已授权的独立检查）和 acceptance.artifacts（交付文件相对路径）。报价不传给执行人。文件和测试用本地程序。按需指定独立 reviewer 或 visual，对照原件检查实际产物，写明观察和未核实点。不要转交施工自测分数。
++2. 首发用 cm start --task-file task.json --request-id ID --json。保留节点与 task_id。重试沿用请求号。cm status 只读，cm poll --task-id TASK --json 核对投递、额度、测试和接力。MiniMax 可选。仅在已指定 fallbacks.developer（provider 为 cbc 或 zcode，profile 已授权）且原执行人停稳、工作区干净时接力。失败回原任务，禁止另调 director 或裸命令重派。
++3. cm claim 表示领取，cm submit 绑定新提交。技术检查通过后，由原协调者核对原话和当前成品，cm close 填交付判断、未做到、未验证、已核实。只在 cm result 的 accepted=true 且 exit_code=0 时标为可正式发。先给用户四行原账，缺口写实数，未查写未查。
 +
-+Developer, tester and reviewer actions remain explicit, authorized CLI commands;
-+this host has no separate state or alternate acceptance API.
++宿主工具可用 swarm_start、swarm_status、swarm_poll、swarm_reconcile、swarm_close、swarm_result，和 CLI 使用相同回执。
 diff --git a/extensions/cao-swarm/pyproject.toml b/extensions/cao-swarm/pyproject.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..d100a11b1f11fe4e1a4cd19db530c51e27169f6d
+index 0000000..b747d11
 --- /dev/null
 +++ b/extensions/cao-swarm/pyproject.toml
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +[build-system]
 +requires = ["hatchling"]
 +build-backend = "hatchling.build"
 +
 +[project]
 +name = "cao-swarm"
-+version = "0.1.0"
-+description = "Node-local CAO team handoff & revision-scoped acceptance"
++version = "0.2.0"
++description = "ControlMesh task dispatch, handoff and acceptance"
 +requires-python = ">=3.11"
 +dependencies = ["cli-agent-orchestrator>=2.5.5,<2.6","click>=8.2","requests>=2.32","pydantic>=2.10,<3"]
 +
@@ -867,23 +931,24 @@ index 0000000000000000000000000000000000000000..d100a11b1f11fe4e1a4cd19db530c51e
 +swarm = "cao_swarm.cli:swarm"
 +
 +[project.scripts]
++cm = "cao_swarm.cli:swarm"
 +cao-swarm-mcp = "cao_swarm.mcp:main"
 +
 +[tool.hatch.build.targets.wheel]
 +packages = ["src/cao_swarm"]
 diff --git a/extensions/cao-swarm/src/cao_swarm/__init__.py b/extensions/cao-swarm/src/cao_swarm/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2583325aece5e9d09b6abbf97aeca05ec3f2b51a
+index 0000000..2583325
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/__init__.py
 @@ -0,0 +1 @@
 +"""A CLI extension; no server monkey-patches or implicitly launched daemons."""
 diff --git a/extensions/cao-swarm/src/cao_swarm/api.py b/extensions/cao-swarm/src/cao_swarm/api.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d696251c71
+index 0000000..0029667
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/api.py
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,122 @@
 +"""One result contract across both transports. Never run tests on a read."""
 +
 +from __future__ import annotations
@@ -914,6 +979,8 @@ index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d6
 +        "task_id": task_id,
 +        "node": os.getenv("CAO_SWARM_NODE", "local"),
 +        "status": "error",
++        "ok": False,
++        "stage": None,
 +        "accepted": False,
 +        "result": None,
 +        "error": {"code": exc.code, "message": str(exc)},
@@ -932,6 +999,9 @@ index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d6
 +                kwargs["obj"] = read_task(kwargs.pop("task_file"))
 +        fn = {
 +            "start": dispatch.start,
++            "claim": engine.acknowledge,
++            "close": engine.close,
++            "poll": engine.poll,
 +            "status": dispatch.status,
 +            "result": engine.result,
 +            "reconcile": dispatch.reconcile,
@@ -943,6 +1013,7 @@ index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d6
 +        code = 0
 +        if state["status"] in {
 +            "partial",
++            "quota_blocked",
 +            "pending_verification",
 +            "test_inconclusive",
 +            "provisioning",
@@ -950,16 +1021,34 @@ index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d6
 +            m["delivery"] in ("uncertain", "rejected", "queued_local") for m in state["messages"]
 +        ):
 +            code = 4
-+        elif operation == "result" and not state["accepted"]:
++        elif operation in {"result", "close"} and not state["accepted"]:
 +            code = 3
-+        elif operation in ("check", "review") and state["status"] == "rework":
++        elif operation in ("check", "review", "poll") and state["status"] == "rework":
 +            code = 5
 +        # Avoid printing task body and test failure logs on an ordinary status query.
 +        receipt = {k: v for k, v in state.items() if k != "spec"}
 +        receipt["messages"] = [
 +            {k: v for k, v in m.items() if k != "body"} for m in state["messages"]
 +        ]
++        if state.get("accepted") and operation != "result":
++            engine.validate_result(state)
++        if state.get("accepted") and not state.get("closeout"):
++            raise Fault("missing_closeout", "Historical acceptance has no release decision", 4)
++        receipt["stage"] = (
++            "accepted"
++            if state["accepted"]
++            else "produced"
++            if state["rounds"] and state["status"] != "rework"
++            else "claimed"
++            if state.get("claimed")
++            else "started"
++            if state.get("session")
++            else None
++        )
++        if not state["accepted"]:
++            receipt["result"] = None
 +        receipt["exit_code"] = code
++        receipt["ok"] = code == 0
 +        if code and not receipt["error"]:
 +            receipt["error"] = {
 +                "code": {3: "not_accepted", 4: "needs_verification", 5: "rework"}[code],
@@ -984,10 +1073,10 @@ index 0000000000000000000000000000000000000000..154ffaf9e9127568fa3c5b2d9beb30d6
 +        )
 diff --git a/extensions/cao-swarm/src/cao_swarm/cli.py b/extensions/cao-swarm/src/cao_swarm/cli.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb50171d35227d793ed082a307a27e586391ce4f
+index 0000000..4688586
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/cli.py
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,190 @@
 +"""Minimal Click surface. The strategy and node receipt also back the MCP server."""
 +
 +from __future__ import annotations
@@ -1005,7 +1094,10 @@ index 0000000000000000000000000000000000000000..fb50171d35227d793ed082a307a27e58
 +def output(receipt: dict, as_json: bool):
 +    if receipt.get("error"):
 +        click.echo(receipt["error"]["message"], err=True)
-+    click.echo(json.dumps(receipt, ensure_ascii=False, indent=None if as_json else 2))
++    if not as_json and receipt.get("closeout"):
++        click.echo("\n".join(receipt["closeout"]["lines"]))
++    else:
++        click.echo(json.dumps(receipt, ensure_ascii=False, indent=None if as_json else 2))
 +    if receipt["exit_code"]:
 +        raise click.exceptions.Exit(receipt["exit_code"])
 +
@@ -1023,7 +1115,7 @@ index 0000000000000000000000000000000000000000..fb50171d35227d793ed082a307a27e58
 +
 +@click.group(cls=MachineGroup)
 +def swarm():
-+    """Dispatch a durable worktree team. Run this command on its execution node."""
++    """ControlMesh (CM). Dispatch on the execution node. Alias: cao swarm."""
 +
 +
 +def command(f):
@@ -1115,16 +1207,77 @@ index 0000000000000000000000000000000000000000..fb50171d35227d793ed082a307a27e58
 +def review(**kwargs):
 +    """Record the assigned reviewer’s decision."""
 +    run(**kwargs)
++
++
++@command
++@job
++def claim(**kwargs):
++    """Confirm pickup from the assigned developer terminal."""
++    run(**kwargs)
++
++
++@command
++@round_options
++@click.option("--decision", type=click.Choice(["ready", "sample", "hold"]), required=True)
++@click.option("--missing", required=True, help="Unfinished items or 无")
++@click.option("--unverified", required=True, help="Unchecked items or 无")
++@click.option("--verified", required=True, help="Coverage and current evidence")
++def close(**kwargs):
++    """Coordinator's four-line release decision for the checked revision."""
++    run(**kwargs)
++
++
++@command
++@job
++def poll(**kwargs):
++    """Reconcile once and run the approved local test if a revision is waiting."""
++    run(**kwargs)
++
++
++@swarm.command(name="bridge", hidden=True)
++def bridge():
++    """Strict stdin adapter for the CM panel. No prompt, argv or credentials in SSH arguments."""
++    try:
++        payload = api.read_task("-")
++        op = payload["operation"]
++        params = payload["params"]
++        permitted = {
++            "start": {"obj", "request_id"},
++            "status": {"task_id"},
++            "result": {"task_id"},
++            "poll": {"task_id"},
++            "reconcile": {"task_id"},
++            "close": {
++                "task_id",
++                "number",
++                "commit",
++                "decision",
++                "missing",
++                "unverified",
++                "verified",
++            },
++        }
++        if op not in permitted or not isinstance(params, dict) or set(params) != permitted[op]:
++            raise ValueError
++    except (KeyError, TypeError, ValueError, Fault):
++        output(
++            api.failure(Fault("invalid_request", "Use CM task parameters for this operation")), True
++        )
++        return
++    with contextlib.redirect_stdout(sys.stderr):
++        receipt = api.invoke(op, **params)
++    output(receipt, True)
 diff --git a/extensions/cao-swarm/src/cao_swarm/dispatch.py b/extensions/cao-swarm/src/cao_swarm/dispatch.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aab3dfdaf4
+index 0000000..1cf8687
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/dispatch.py
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,254 @@
 +"""Crash-conscious team provisioning and directed CAO deliveries."""
 +
 +from __future__ import annotations
 +
++import json
 +import secrets
 +from time import time
 +
@@ -1152,10 +1305,21 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +        "rounds": [],
 +        "status": "provisioning",
 +        "execution": "not_started",
++        "claimed": None,
++        "closeout": None,
 +        "accepted": False,
 +        "result": None,
 +        "error": None,
 +    }
++
++
++def brief(spec: dict) -> str:
++    original = spec.get("original_request")
++    if not original:
++        raise Fault("missing_original", "Recover the original request before dispatch")
++    return "Source request and reference paths (JSON): " + json.dumps(
++        {"request": original, "references": spec.get("references", [])}, ensure_ascii=False
++    )
 +
 +
 +def queue(state: dict, key: str, receiver: str, text: str):
@@ -1168,7 +1332,7 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +            "marker": marker,
 +            "recipient": receiver,
 +            "terminal_id": state["roles"][receiver]["terminal_id"],
-+            "body": f"[{marker}] " + " ".join(text.split()),
++            "body": f"[{marker}] " + text.replace("\n", " ").replace("\r", " "),
 +            "delivery": "queued_local",
 +            "sender_terminal": actor(),
 +        }
@@ -1193,7 +1357,21 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +                if exc.code in ("rejected", "forbidden", "identity_changed") and not lookup:
 +                    role["state"] = "rejected"
 +                raise
-+            if not row or not row.get("id") or not row.get("session_name"):
++            if (
++                not row
++                or not row.get("id")
++                or not row.get("session_name")
++                or not row.get("session_incarnation_id")
++                or row.get("status") == "error"
++                or row.get("error")
++                or row.get("agent_profile") != state["spec"]["roles"][name]["profile"]
++                or (
++                    state["spec"]["roles"][name].get("provider")
++                    and row.get("provider") != state["spec"]["roles"][name]["provider"]
++                )
++                or row.get("ok") is False
++                or row.get("success") is False
++            ):
 +                raise Fault("uncertain", f"No unambiguous CAO receipt for {name}", 4)
 +            incarnation = row.get("session_incarnation_id")
 +            if (
@@ -1240,12 +1418,13 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +        "initial",
 +        "developer",
 +        f"Task {state['task_id']} on {state['node']}. Roster: {team}. Goal: {spec['goal']}. "
++        f"{brief(spec)}. Preserve full scope. Before work run cao swarm claim --task-id {state['task_id']} --json. "
 +        f"Acceptance: {spec['acceptance']['argv']!r}; artifacts: {spec['acceptance']['artifacts']!r}. "
 +        "Commit in your own CAO worktree, not the original checkout. Then run "
 +        f"cao swarm submit --task-id {state['task_id']} --commit $(git rev-parse HEAD) --json. "
 +        "Do not perform your own acceptance. Stay available for the original test feedback.",
 +    )
-+    state.update(status="assigned", execution="in_progress")
++    state.update(status="assigned", execution="not_started")
 +    rec.save(state)
 +
 +
@@ -1274,6 +1453,13 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +            if exc.code in ("rejected", "forbidden"):
 +                message["delivery"] = "rejected"
 +            raise
++        if (
++            not isinstance(result, dict)
++            or result.get("delivery") not in {"delivered", "queued", "sent"}
++            or result.get("success") is False
++            or result.get("ok") is False
++        ):
++            raise Fault("uncertain", f"Missing positive dispatch receipt for {message['key']}", 4)
 +        message.update(result)
 +        rec.save(state)
 +
@@ -1325,7 +1511,9 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +        )
 +        if pending or state["status"] in {"partial", "pending_verification", "provisioning"}:
 +            return dispatch(rec, state, build=True)
-+        return state
++        from .recovery import inspect_workers
++
++        return inspect_workers(rec, state)
 +
 +
 +def status(task_id: str, *, live: bool = False) -> dict:
@@ -1341,10 +1529,10 @@ index 0000000000000000000000000000000000000000..4f8005cf9a2b3bd998e9cc6f9f99b3aa
 +    return state
 diff --git a/extensions/cao-swarm/src/cao_swarm/engine.py b/extensions/cao-swarm/src/cao_swarm/engine.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290ca2793b8e
+index 0000000..8e0df99
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/engine.py
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,436 @@
 +"""Candidate → independent test → directed rework, plus optional review lanes."""
 +
 +from __future__ import annotations
@@ -1358,8 +1546,10 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +from pathlib import Path
 +from time import time
 +
++from cli_agent_orchestrator.utils.response_check import response_problem
++
 +from . import git
-+from .dispatch import dispatch, queue
++from .dispatch import brief, dispatch, queue
 +from .native import Client, actor
 +from .spec import Fault
 +from .storage import Record, write_file
@@ -1399,6 +1589,36 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +    return rounds[-1]
 +
 +
++def acknowledge(task_id: str) -> dict:
++    rec = Record(task_id)
++    with rec.locked() as state:
++        if state["status"] not in ("assigned", "rework") or not actor():
++            raise Fault("wrong_actor", "Only the bound developer can acknowledge this assignment")
++        claim(state, "developer")
++        if not state.get("claimed"):
++            state.update(claimed={"at": time(), "by": actor()}, execution="in_progress")
++            rec.save(state)
++        return state
++
++
++def local_tester(state: dict, rec: Record) -> None:
++    # Use an independent detached checkout without starting a tester model.
++    if "tester" in state["roles"]:
++        return
++    root = git.repo(state["spec"]["working_directory"])
++    path = rec.folder.resolve() / "test-worktree"
++    if not path.exists():
++        git.git(root, "worktree", "add", "--detach", str(path), state["base_commit"])
++    state["roles"]["tester"] = {
++        "state": "ready",
++        "working_directory": str(path),
++        "terminal_id": None,
++        "provider": "local_check",
++    }
++    worktree(state, "tester")
++    rec.save(state)
++
++
 +def submit(task_id: str, commit: str) -> dict:
 +    rec = Record(task_id)
 +    with rec.locked() as state:
@@ -1409,6 +1629,7 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +        previous = rounds[-1]["commit"] if rounds else state["base_commit"]
 +        git.candidate(dev, commit, previous)
 +        artifacts = git.collect(dev, state["spec"]["acceptance"]["artifacts"])
++        local_tester(state, rec)
 +        tester = worktree(state, "tester")
 +        git.checkout(tester, commit)
 +        number = len(rounds) + 1
@@ -1424,12 +1645,27 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +                "test": "pending",
 +            }
 +        )
-+        state.update(status="awaiting_test", execution="in_progress", accepted=False, result=None)
++        state.update(
++            status="awaiting_test",
++            execution="in_progress",
++            accepted=False,
++            result=None,
++            closeout=None,
++        )
++        # Verified submission proves pickup too. Never infer it from a prompt echo.
++        state["claimed"] = state.get("claimed") or {
++            "at": time(),
++            "by": actor() or "operator",
++            "via": "submit",
++        }
++        if state["roles"]["tester"].get("provider") == "local_check":
++            rec.save(state)
++            return state
 +        queue(
 +            state,
 +            f"test-{number}",
 +            "tester",
-+            f"Test R{number} commit {commit} in your assigned worktree. Do not edit the candidate. Run "
++            f"{brief(state['spec'])}. Test R{number} commit {commit} in your assigned worktree. Do not edit the candidate. Run "
 +            f"cao swarm check --task-id {task_id} --round {number} --commit {commit} --json. "
 +            "The same command sends a failing test to the original developer.",
 +        )
@@ -1439,14 +1675,14 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +
 +def run_test(root: Path, acceptance: dict) -> tuple[int | None, str]:
 +    """Never interpolate a command into a shell. Bound report size and process lifetime."""
-+    with tempfile.TemporaryFile() as output:
++    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as diagnostics:
 +        try:
 +            p = subprocess.Popen(
 +                acceptance["argv"],
 +                cwd=root,
 +                env={**git.clean_env(), "PYTHONDONTWRITEBYTECODE": "1"},
 +                stdout=output,
-+                stderr=subprocess.STDOUT,
++                stderr=diagnostics,
 +                stdin=subprocess.DEVNULL,
 +                start_new_session=True,
 +            )
@@ -1462,7 +1698,13 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +            p.wait()
 +            return None, "Test timed out"
 +        output.seek(max(0, output.tell() - 8192))
-+        return code, output.read(8192).decode("utf-8", errors="replace").strip()
++        tail = output.read(8192).decode("utf-8", errors="replace").strip()
++        diagnostics.seek(max(0, diagnostics.tell() - 4096))
++        errors = diagnostics.read(4096).decode("utf-8", errors="replace").strip()
++        # Logs on stderr must not turn an empty success payload into an answer.
++        if code or (errors and response_problem(errors)):
++            tail = (tail + "\n" + errors).strip()
++        return code, tail
 +
 +
 +def validated(state: dict, r: dict):
@@ -1474,12 +1716,12 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +
 +
 +def rework(state: dict, r: dict, reason: str):
-+    state.update(status="rework", execution="in_progress", accepted=False)
++    state.update(status="rework", execution="in_progress", accepted=False, closeout=None)
 +    queue(
 +        state,
 +        f"return-{r['number']}",
 +        "developer",
-+        f"Task {state['task_id']} R{r['number']} failed on {r['commit']}. {reason} "
++        f"{brief(state['spec'])}. Task {state['task_id']} R{r['number']} failed on {r['commit']}. {reason} "
 +        "Fix in the same worktree and create a NEW descendant commit. Then run "
 +        f"cao swarm submit --task-id {state['task_id']} --commit $(git rev-parse HEAD) --json.",
 +    )
@@ -1497,9 +1739,9 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +            "invalid_report", "The current successful test receipt is missing or has changed"
 +        )
 +    state.update(
-+        status="accepted",
++        status="awaiting_closeout",
 +        execution="finished",
-+        accepted=True,
++        accepted=False,
 +        result={
 +            "commit": r["commit"],
 +            "round": r["number"],
@@ -1529,7 +1771,9 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +        except Fault as exc:
 +            reason = str(exc)
 +        if code is None:
-+            reason = tail
++            reason = tail or "test_not_started"
++        elif code == 0 and response_problem(tail):
++            reason = response_problem(tail)
 +        report = {
 +            "task_id": task_id,
 +            "round": number,
@@ -1575,7 +1819,8 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +                        f"{name}-{number}",
 +                        name,
 +                        f"Independently review task {task_id} R{number}, commit {commit}, goal: {state['spec']['goal']}. "
-+                        f"Test: {path}. Files on this node: {[a['path'] for a in r['artifacts']]}. "
++                        f"{brief(state['spec'])}. Independently inspect the original and the candidate. Record observations and gaps before reading prior scores. "
++                        f"Files on this node: {[a['path'] for a in r['artifacts']]}. "
 +                        f"Inspect that exact revision via git show {commit}. Then run "
 +                        f"cao swarm review --task-id {task_id} --round {number} --commit {commit} "
 +                        f"--role {name} --decision approve|reject --note 'your findings' --json.",
@@ -1583,14 +1828,15 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +            else:
 +                accept(state, r)
 +        rec.save(state)
-+        return dispatch(rec, state) if state["status"] != "accepted" else state
++        return dispatch(rec, state) if state["status"] != "awaiting_closeout" else state
 +
 +
 +def review(task_id: str, commit: str, number: int, role: str, decision: str, note: str) -> dict:
 +    if (
 +        role not in ("visual", "reviewer")
 +        or decision not in ("approve", "reject")
-+        or not note.strip()
++        or response_problem(note)
++        or note.strip().casefold() in {"ok", "pass", "通过", "无", "approve"}
 +        or len(note) > 2048
 +    ):
 +        raise Fault(
@@ -1617,16 +1863,15 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +        return dispatch(rec, state) if decision == "reject" else state
 +
 +
-+def result(task_id: str) -> dict:
++def validate_result(state: dict) -> dict:
 +    """A historical receipt is not evidence of a still-accessible deliverable."""
-+    state = Record(task_id).read()
-+    if not state["accepted"]:
-+        return state
++    task_id = state["task_id"]
 +    result = state["result"]
 +    report = result["report"]
 +    try:
 +        target = Path(report["path"])
 +        expected = state["rounds"][-1]
++        validated(state, expected)
 +        if (
 +            target.parent != Record(task_id).folder
 +            or target.is_symlink()
@@ -1650,12 +1895,86 @@ index 0000000000000000000000000000000000000000..75abd3a49d21aa17e9cffa40d61c290c
 +            4,
 +        ) from None
 +    return state
++
++
++def close(
++    task_id: str,
++    commit: str,
++    number: int,
++    decision: str,
++    missing: str,
++    unverified: str,
++    verified: str,
++) -> dict:
++    """Only the originator can release the exact revision that was independently checked."""
++    fields = (decision, missing, unverified, verified)
++    if decision not in ("ready", "sample", "hold") or any(
++        response_problem(v) or len(v) > 2048 or len(v.splitlines()) != 1 or "\n" in v or "\r" in v
++        for v in fields
++    ):
++        raise Fault("bad_closeout", "Provide a decision and three single-line observations")
++    missing, unverified, verified = (v.strip() for v in fields[1:])
++    clear = {"无", "none"}
++    if decision == "ready" and (
++        missing.lower() not in clear
++        or unverified.lower() not in clear
++        or verified.lower() in clear | {"unknown", "未知", "pass", "ok", "通过"}
++    ):
++        raise Fault("open_gaps", "Formal release requires no gaps and a concrete evidence note", 4)
++    rec = Record(task_id)
++    with rec.locked() as state:
++        if actor() != state["creator_terminal"]:
++            raise Fault("wrong_actor", "Only the original coordinator may close this task")
++        if actor():
++            Client().permit("assign")
++        current(state, commit, number, ("awaiting_closeout",))
++        validate_result(state)
++        label = {"ready": "可正式发", "sample": "仅供看样", "hold": "暂缓"}[decision]
++        state["closeout"] = {
++            "decision": decision,
++            "commit": commit,
++            "round": number,
++            "by": actor() or "operator",
++            "lines": [
++                f"交付判断　{label} · R{number} {commit[:10]}",
++                f"未做到　{missing}",
++                f"未验证　{unverified}",
++                f"已核实　{verified}",
++            ],
++        }
++        if decision == "ready":
++            state.update(status="accepted", accepted=True)
++        rec.save(state)
++        return state
++
++
++def result(task_id: str) -> dict:
++    state = Record(task_id).read()
++    if state["accepted"] or state["status"] == "awaiting_closeout":
++        validate_result(state)
++    return state
++
++
++def poll(task_id: str) -> dict:
++    """A single deterministic tick; quiet work needs neither a watcher model nor a daemon."""
++    from .dispatch import reconcile
++
++    state = reconcile(task_id)
++    if (
++        state["status"] == "awaiting_test"
++        and state["roles"]["tester"].get("provider") == "local_check"
++    ):
++        if actor() is not None:
++            raise Fault("wrong_actor", "Run the authorized local check from the operator shell")
++        r = state["rounds"][-1]
++        return check(task_id, r["commit"], r["number"])
++    return state
 diff --git a/extensions/cao-swarm/src/cao_swarm/git.py b/extensions/cao-swarm/src/cao_swarm/git.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..0457aa0078852063c26ff58797a68cdb807a1520
+index 0000000..3b4ea0c
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/git.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,103 @@
 +"""Git and artifact checks always run on the execution node."""
 +
 +from __future__ import annotations
@@ -1749,7 +2068,10 @@ index 0000000000000000000000000000000000000000..0457aa0078852063c26ff58797a68cdb
 +def collect(path: Path, names: list[str]) -> list[dict]:
 +    artifacts = []
 +    for name in names:
-+        dest = (path / name).resolve()
++        source = path / name
++        if source.is_symlink():
++            raise Fault("missing_artifact", f"Deliver a regular file, not a symlink: {name}")
++        dest = source.resolve()
 +        if not dest.is_relative_to(path) or not dest.is_file() or not dest.stat().st_size:
 +            raise Fault("missing_artifact", f"Expected a nonempty file inside the worktree: {name}")
 +        with dest.open("rb") as f:
@@ -1758,10 +2080,10 @@ index 0000000000000000000000000000000000000000..0457aa0078852063c26ff58797a68cdb
 +    return artifacts
 diff --git a/extensions/cao-swarm/src/cao_swarm/mcp.py b/extensions/cao-swarm/src/cao_swarm/mcp.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d33a2b53d07d6adb822d868e3d653e5b7cd98682
+index 0000000..b9725c2
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/mcp.py
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,78 @@
 +"""Optional thin Agent Plugins transport; no duplicate state or MCP-only policy."""
 +
 +from __future__ import annotations
@@ -1773,7 +2095,7 @@ index 0000000000000000000000000000000000000000..d33a2b53d07d6adb822d868e3d653e5b
 +
 +from . import api
 +
-+server = FastMCP("cao-swarm")
++server = FastMCP("ControlMesh")
 +
 +
 +def call(operation: str, **kwargs):
@@ -1799,6 +2121,41 @@ index 0000000000000000000000000000000000000000..d33a2b53d07d6adb822d868e3d653e5b
 +    return call("result", task_id=task_id)
 +
 +
++@server.tool()
++def swarm_close(
++    task_id: str,
++    commit: str,
++    number: int,
++    decision: str,
++    missing: str,
++    unverified: str,
++    verified: str,
++) -> dict:
++    """Record the coordinator's observations after checking this revision."""
++    return call(
++        "close",
++        task_id=task_id,
++        commit=commit,
++        number=number,
++        decision=decision,
++        missing=missing,
++        unverified=unverified,
++        verified=verified,
++    )
++
++
++@server.tool()
++def swarm_reconcile(task_id: str) -> dict:
++    """Recover a pending task using its original identity."""
++    return call("reconcile", task_id=task_id)
++
++
++@server.tool()
++def swarm_poll(task_id: str) -> dict:
++    """Reconcile once and run the task's approved local check when needed."""
++    return call("poll", task_id=task_id)
++
++
 +def main():
 +    server.run(transport="stdio", show_banner=False)
 +
@@ -1807,10 +2164,10 @@ index 0000000000000000000000000000000000000000..d33a2b53d07d6adb822d868e3d653e5b
 +    main()
 diff --git a/extensions/cao-swarm/src/cao_swarm/native.py b/extensions/cao-swarm/src/cao_swarm/native.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3fb4893b1e8118b7e67abd5d405fae0f46002155
+index 0000000..277ad92
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/native.py
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,298 @@
 +"""CAO 2.5.5 adapter. Operator and CAO-terminal identities are never interchangeable."""
 +
 +from __future__ import annotations
@@ -2030,7 +2387,7 @@ index 0000000000000000000000000000000000000000..3fb4893b1e8118b7e67abd5d405fae0f
 +
 +            row = _send_message_impl(tid, text)
 +            outcome = row.get("delivery")
-+            if not row.get("success") or outcome not in ("delivered", "queued"):
++            if row.get("success") is not True or outcome not in ("delivered", "queued"):
 +                raise Fault(
 +                    "uncertain", "CAO did not confirm inbox delivery; inspect the native inbox", 4
 +                )
@@ -2050,12 +2407,220 @@ index 0000000000000000000000000000000000000000..3fb4893b1e8118b7e67abd5d405fae0f
 +            "delivery": "sent",
 +            "dispatch_boundary": row.get("dispatch_boundary"),
 +        }
++
++    def worker_signal(self, state: dict, name: str, *, stopped: bool = False) -> str | None:
++        """Read the current assignment only. Return a status only for a confirmed quota refusal."""
++        if self.caller:
++            return None
++        role = state["roles"][name]
++        tid = role["terminal_id"]
++        endpoint = "/terminals/" + escape(tid)
++        row = self.api(endpoint)
++        if (
++            row.get("id") != tid
++            or row.get("session_name") != state["session"]
++            or row.get("session_incarnation_id") != state["session_incarnation_id"]
++            or row.get("description") != state["task_id"] + ":" + role.get("marker_role", name)
++            or row.get("provider") != role["provider"]
++        ):
++            raise Fault("identity_changed", "Refusing to rotate an unrelated terminal", 4)
++        if stopped:
++            return row["status"]
++        if row.get("status") not in {"error", "idle", "completed"}:
++            return None
++        from cli_agent_orchestrator.utils.response_check import response_problem
++
++        minimax = role["provider"] in {"mcode", "minimax_code"}
++        if row["status"] == "idle" and not minimax:
++            return None
++        sent = next((m for m in reversed(state["messages"]) if m["terminal_id"] == tid), None)
++        if not sent:
++            return None
++        boundary, generation = sent.get("dispatch_boundary"), row.get("status_generation")
++        if (
++            isinstance(boundary, int)
++            and isinstance(generation, int)
++            and generation <= boundary
++            and row["status"] != "error"
++        ):
++            return None
++        output = self.api(endpoint + "/output?mode=last").get("output")
++        problem = response_problem(output)
++        if minimax and problem == "quota_exhausted":
++            return row["status"]
++        if row["status"] == "error":
++            raise Fault(
++                problem or "worker_exited", f"{name} stopped without handing off the assignment", 4
++            )
++        if row["status"] == "completed":
++            raise Fault(
++                problem or "missing_handoff",
++                f"{name} finished without a recorded handoff. Check the existing task",
++                4,
++            )
++        return None
++
++    def exit_refused(self, tid: str) -> None:
++        if (
++            self.caller
++            or self.api("/terminals/" + escape(tid) + "/exit", {}).get("success") is not True
++        ):
++            raise Fault("stop_unconfirmed", "Cannot confirm the old provider stopped", 4)
+diff --git a/extensions/cao-swarm/src/cao_swarm/recovery.py b/extensions/cao-swarm/src/cao_swarm/recovery.py
+new file mode 100644
+index 0000000..3f91e5e
+--- /dev/null
++++ b/extensions/cao-swarm/src/cao_swarm/recovery.py
+@@ -0,0 +1,143 @@
++"""One authorized replacement, attached to the same node-local receipt."""
++
++from pathlib import Path
++from time import time
++
++from . import git
++from .dispatch import dispatch, queue
++from .native import Client, actor
++from .spec import Fault
++
++
++def active_roles(state):
++    if state["status"] in {"assigned", "rework"}:
++        return ["developer"]
++    if state["status"] == "awaiting_test":
++        return ["tester"]
++    if state["status"] == "awaiting_review":
++        reviewed = state["rounds"][-1]["reviews"]
++        return [n for n in ("reviewer", "visual") if n in state["roles"] and n not in reviewed]
++    return []
++
++
++def rotate(rec, state, name, client, signal):
++    old = state["roles"][name]
++    alternate = state["spec"]["fallbacks"].get(name)
++    change = state.setdefault(
++        "replacement", {"role": name, "old": old.copy(), "resume": state["status"]}
++    )
++    state.update(
++        status="quota_blocked",
++        error={"code": "quota_exhausted", "message": f"{name} reached its provider quota"},
++    )
++    rec.save(state)
++    if signal != "error":
++        if not change.get("exit_requested"):
++            change["exit_requested"] = True
++            rec.save(state)
++            client.exit_refused(old["terminal_id"])
++        if client.worker_signal(state, name, stopped=True) != "error":
++            raise Fault(
++                "stop_unconfirmed", "Wait for the refused terminal to stop before takeover", 4
++            )
++    if not alternate:
++        raise Fault("quota_exhausted", "Quota exhausted. No approved alternate for this role", 4)
++    original = Path(old["working_directory"])
++    git.clean(original)
++    revision = git.git(original, "rev-parse", "HEAD")
++    alias = "backup-" + name
++    # Distinct idempotency key within the old session, never mutate the original specification.
++    view = {**state, "spec": {**state["spec"], "roles": {alias: alternate}}}
++    if not change.get("row"):
++        lookup = change.get("attempted", False)
++        change["attempted"] = True
++        rec.save(state)
++        row = client.create(view, alias, lookup=lookup)
++        if (
++            not row
++            or not row.get("id")
++            or row.get("success") is False
++            or row.get("ok") is False
++            or row.get("status") == "error"
++            or row.get("error")
++            or row.get("session_name") != state["session"]
++            or row.get("session_incarnation_id") != state["session_incarnation_id"]
++            or row.get("provider") != alternate["provider"]
++            or row.get("agent_profile") != alternate["profile"]
++            or row["id"] in {r.get("terminal_id") for r in state["roles"].values()}
++        ):
++            raise Fault(
++                "backup_uncertain", "Backup identity or receipt unconfirmed. No duplicate launch", 4
++            )
++        change["row"] = {
++            k: row.get(k) for k in ("id", "provider", "agent_profile", "model", "model_honored")
++        }
++        rec.save(state)
++    row = change["row"]
++    peer = client.bind_group(view, alias, row["id"])
++    new = git.validate_worktree(
++        state["spec"],
++        client.worktree(row["id"]),
++        [r["working_directory"] for r in state["roles"].values()],
++    )
++    git.checkout(new, revision)
++    last = next(m for m in reversed(state["messages"]) if m["recipient"] == name)
++    state["roles"][name] = dict(
++        state="ready",
++        terminal_id=row["id"],
++        marker_role=alias,
++        profile=row["agent_profile"],
++        provider=row["provider"],
++        model=row["model"],
++        model_honored=row["model_honored"],
++        working_directory=str(new),
++        peer_delivery=peer,
++    )
++    if name == "developer":
++        state.update(claimed=None, execution="not_started")
++    # Resend only the unfinished assignment, never old scores or the original roster.
++    directive = last["body"].split("] ", 1)[-1]
++    if last["key"] == "initial":
++        directive = directive.split(". Goal: ", 1)[-1]
++    queue(
++        state,
++        alias,
++        name,
++        f"Continue task {state['task_id']} at {revision}, replacing quota-limited {name}. Same scope. "
++        + directive,
++    )
++    state.setdefault("transfers", []).append(
++        {
++            "role": name,
++            "from": old["terminal_id"],
++            "to": row["id"],
++            "at": time(),
++            "reason": "quota_exhausted",
++            "revision": revision,
++        }
++    )
++    state.update(status=state.pop("replacement")["resume"], error=None)
++    rec.save(state)
++    return dispatch(rec, state)
++
++
++def inspect_workers(rec, state):
++    names = [state["replacement"]["role"]] if state.get("replacement") else active_roles(state)
++    if actor() is not None or state["creator_terminal"] is not None:
++        return state
++    for name in names:
++        provider = state["roles"][name].get("provider")
++        if not provider or provider == "local_check":
++            continue
++        client = Client()
++        signal = client.worker_signal(state, name, stopped=bool(state.get("replacement")))
++        if provider in {"mcode", "minimax_code"} and (
++            signal is not None or state.get("replacement")
++        ):
++            try:
++                return rotate(rec, state, name, client, signal)
++            except Fault as exc:
++                state["error"] = {"code": exc.code, "message": str(exc)}
++                rec.save(state)
++                return state
++    return state
 diff --git a/extensions/cao-swarm/src/cao_swarm/spec.py b/extensions/cao-swarm/src/cao_swarm/spec.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..67ddd8c989d82c5f3e0829a6d996825633996fde
+index 0000000..9161a08
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/spec.py
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,126 @@
 +"""The same strict, versioned, node-local contract for CLI and MCP."""
 +
 +from __future__ import annotations
@@ -2129,14 +2694,26 @@ index 0000000000000000000000000000000000000000..67ddd8c989d82c5f3e0829a6d9968256
 +class Task(Strict):
 +    node: Key
 +    goal: Text
++    original_request: Annotated[str, StringConstraints(min_length=1, max_length=8192)]
++    references: list[Text] = Field(default_factory=list, max_length=24)
++    fallbacks: dict[RoleName, Role] = Field(default_factory=dict)
 +    working_directory: Text
 +    roles: dict[RoleName, Role]
 +    acceptance: Acceptance
 +
 +    @model_validator(mode="after")
 +    def check_roles(self):
-+        if not {"developer", "tester"} <= self.roles.keys():
-+            raise ValueError("Both developer and tester are required")
++        if not self.original_request.strip() or "\0" in self.original_request:
++            raise ValueError("Provide the actual user request, not just the plan")
++        if "developer" not in self.roles:
++            raise ValueError("A developer is required")
++        for name, alternate in self.fallbacks.items():
++            if name not in self.roles or alternate.provider not in {"cbc", "zcode"}:
++                raise ValueError(
++                    "Use an explicitly authorized CBC/ZCode backup for an assigned role"
++                )
++            if alternate.profile == self.roles[name].profile:
++                raise ValueError("Backup must have a different profile")
 +        if "visual" in self.roles and not self.acceptance.artifacts:
 +            raise ValueError("Visual acceptance requires artifact paths")
 +        if not Path(self.working_directory).is_absolute() or "\0" in self.working_directory:
@@ -2172,7 +2749,7 @@ index 0000000000000000000000000000000000000000..67ddd8c989d82c5f3e0829a6d9968256
 +    return "sw-" + digest([node, request_id])[:24]
 diff --git a/extensions/cao-swarm/src/cao_swarm/storage.py b/extensions/cao-swarm/src/cao_swarm/storage.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ff9ee6f648da36c567f815d4007bcf2e940a703
+index 0000000..6ff9ee6
 --- /dev/null
 +++ b/extensions/cao-swarm/src/cao_swarm/storage.py
 @@ -0,0 +1,82 @@
@@ -2260,10 +2837,10 @@ index 0000000000000000000000000000000000000000..6ff9ee6f648da36c567f815d4007bcf2
 +            yield None if create and not self.path.exists() else self.read()
 diff --git a/extensions/cao-swarm/tests/test_strategy.py b/extensions/cao-swarm/tests/test_strategy.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc06b8615a3
+index 0000000..7e139bc
 --- /dev/null
 +++ b/extensions/cao-swarm/tests/test_strategy.py
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,702 @@
 +"""Failure injection at the receipt/transport boundary, with real, distinct Git worktrees."""
 +
 +from __future__ import annotations
@@ -2313,7 +2890,7 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +        git(self.root, "worktree", "add", "-qb", name, str(self.root.parent / name))
 +        self.members[name] = {
 +            "id": name,
-+            "agent_profile": "dummy",
++            "agent_profile": state["spec"]["roles"][name]["profile"],
 +            "session_name": "session",
 +            "session_incarnation_id": "one",
 +        }
@@ -2352,12 +2929,13 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +        "node": "fixture",
 +        "working_directory": str(root),
 +        "goal": "Count items",
++        "original_request": "Count every item, including the empty input.",
 +        "roles": {"developer": {"profile": "dummy"}, "tester": {"profile": "dummy"}},
 +        "acceptance": {
 +            "argv": [
 +                sys.executable,
 +                "-c",
-+                "from count import count; assert count([])==0, 'expected zero'",
++                "from count import count; assert count([])==0, 'expected zero'; print('verified empty count')",
 +            ]
 +        },
 +    }
@@ -2366,6 +2944,19 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +
 +def start(spec):
 +    return api.invoke("start", obj=spec, request_id="same")
++
++
++def release(tid, rev, number=1):
++    return api.invoke(
++        "close",
++        task_id=tid,
++        commit=rev,
++        number=number,
++        decision="ready",
++        missing="无",
++        unverified="无",
++        verified="empty count confirmed in count.py",
++    )
 +
 +
 +def test_node_contract_and_request_conflict(job):
@@ -2436,7 +3027,9 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +    assert api.invoke("submit", task_id=tid, commit=r2)["exit_code"] == 0
 +    assert api.invoke("check", task_id=tid, commit=r1, number=1)["error"]["code"] == "stale_round"
 +    assert api.invoke("result", task_id=tid)["exit_code"] == 3
-+    approved = api.invoke("check", task_id=tid, commit=r2, number=2)
++    checked = api.invoke("check", task_id=tid, commit=r2, number=2)
++    assert not checked["accepted"] and checked["status"] == "awaiting_closeout"
++    approved = release(tid, r2, 2)
 +    assert approved["accepted"] and approved["result"]["commit"] == r2
 +    assert approved["rounds"][0]["report"]["path"] != approved["rounds"][1]["report"]["path"]
 +    assert api.invoke("check", task_id=tid, commit=r2, number=2)["exit_code"] == 2
@@ -2460,12 +3053,21 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +    first = api.invoke("check", **args)
 +    assert first["status"] == "awaiting_review" and first["execution"] == "finished"
 +    assert not first["accepted"] and str(dev / "count.py") in team.sends[-1][1]
-+    assert not api.invoke("review", **args, role="visual", decision="approve", note="confirmed")[
-+        "accepted"
-+    ]
-+    assert api.invoke("review", **args, role="reviewer", decision="approve", note="confirmed")[
-+        "accepted"
-+    ]
++    assert not api.invoke("review", **args, role="visual", decision="approve", note="PASS")["ok"]
++    assert not api.invoke(
++        "review",
++        **args,
++        role="visual",
++        decision="approve",
++        note="Observed the expected count.py in the current worktree",
++    )["accepted"]
++    assert (
++        api.invoke(
++            "review", **args, role="reviewer", decision="approve", note="Empty input returns zero"
++        )["status"]
++        == "awaiting_closeout"
++    )
++    assert release(tid, rev)["accepted"]
 +
 +
 +def test_dirty_tester_never_overwritten(job):
@@ -2582,7 +3184,10 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +    root = Path(team.worktree("developer"))
 +    revision = commit(root, "len(values)")
 +    api.invoke("submit", task_id=tid, commit=revision)
-+    assert api.invoke("check", task_id=tid, commit=revision, number=1)["accepted"]
++    assert (
++        api.invoke("check", task_id=tid, commit=revision, number=1)["status"] == "awaiting_closeout"
++    )
++    assert release(tid, revision)["accepted"]
 +    (root / "count.py").unlink()
 +    receipt = api.invoke("result", task_id=tid)
 +    assert receipt["exit_code"] == 4 and not receipt["accepted"]
@@ -2617,9 +3222,330 @@ index 0000000000000000000000000000000000000000..b729b20428d58631dbeb0d094d525fc0
 +    monkeypatch.setattr(client, "api", read)
 +    row = client.create(state, "tester", lookup=True)
 +    assert row["id"] == "abc123ef" and row["session_name"] == session
++
++
++@pytest.mark.parametrize(
++    "reply",
++    [
++        None,
++        "",
++        " \n\t",
++        "[NO RESPONSE - empty (100 lines)]\nold text",
++        "NO RESPONSE",
++        "[PARTIAL RESPONSE - truncated]",
++        "\x1b[31mNO RESPONSE\x1b[0m",
++    ],
++)
++def test_no_response_not_success(job, reply, monkeypatch):
++    import asyncio
++    import time
++    from unittest.mock import Mock
++
++    from cli_agent_orchestrator.cli.commands.agent import agent
++    from cli_agent_orchestrator.utils import orchestration as flow
++
++    row = Mock(status_code=200)
++    row.json.return_value = {"last_message": reply, "output": reply, "terminal_id": "deadbeef"}
++    monkeypatch.setattr(flow.requests, "post", lambda *a, **k: row)
++    monkeypatch.setattr(flow.requests, "get", lambda *a, **k: row)
++    result = asyncio.run(flow._run_step_and_build_result({}, "test", "mock_cli", 20, time.time()))
++    assert result.success is False
++    assert "response" in result.message and result.terminal_id == "deadbeef"
++    read = CliRunner().invoke(agent, ["result", "deadbeef", "--json"])
++    assert read.exit_code != 0 and json.loads(read.stdout)["success"] is False
++
++
++def test_failed_direct_input(job, monkeypatch):
++    from unittest.mock import Mock
++
++    from cli_agent_orchestrator.utils import orchestration as flow
++
++    row = Mock(status_code=200)
++    row.json.return_value = {"success": False}
++    monkeypatch.setattr(flow.requests, "post", lambda *a, **k: row)
++    with pytest.raises(RuntimeError, match="acknowledge"):
++        flow._send_direct_input_handoff("deadbeef", "mock_cli", "hi")
++
++
++@pytest.mark.parametrize(
++    "response",
++    [None, {}, {"delivery": "sent", "ok": False}, {"success": False}, {"delivery": "failed"}],
++)
++def test_reject_missing_or_negative_dispatch_receipt(job, response, monkeypatch):
++    spec, team = job
++    monkeypatch.setattr(team, "send", lambda *a: response)
++    result = start(spec)
++    assert not result["ok"] and not result["accepted"]
++    assert result["stage"] == "started" and result["exit_code"] == 4
++    assert result["error"]["code"] == "uncertain"
++
++
++def test_refuse_partial_and_missing_original(job):
++    spec, team = job
++    spec.pop("original_request")
++    assert not start(spec)["ok"] and not team.members
++    spec["original_request"] = "  三级  圆弧台阶\n高 150 mm。"
++    team.fail_role = "tester"
++    result = start(spec)
++    assert not result["ok"] and not team.sends
++    team.fail_role = None
++    restored = api.invoke("reconcile", task_id=result["task_id"])
++    assert restored["ok"] and restored["stage"] == "started"
++    assert json.dumps(spec["original_request"], ensure_ascii=False) in team.sends[0][1]
++
++
++def test_four_stages_program_check_and_closeout(job, monkeypatch):
++    from cao_swarm import engine
++
++    spec, team = job
++    del spec["roles"]["tester"]
++    spec["references"] = ["inputs/ref  01.png"]
++    spec["acceptance"]["artifacts"] = ["count.py"]
++    receipt = start(spec)
++    tid = receipt["task_id"]
++    assert receipt["stage"] == "started" and len(team.members) == 1
++    assert "inputs/ref  01.png" in team.sends[0][1]
++    assert not api.invoke("claim", task_id=tid)["ok"]
++    with monkeypatch.context() as mp:
++        mp.setattr(engine, "actor", lambda: "developer")
++        mp.setattr(engine, "Client", lambda: team)
++        mp.setattr(
++            team,
++            "permit",
++            lambda _: {"session_name": "session", "session_incarnation_id": "one"},
++            raising=False,
++        )
++        assert api.invoke("claim", task_id=tid)["stage"] == "claimed"
++    rev = commit(Path(team.worktree("developer")), "len(values)")
++    sub = api.invoke("submit", task_id=tid, commit=rev)
++    assert sub["stage"] == "produced" and not sub["accepted"]
++    assert len(team.members) == 1
++    checked = api.invoke("poll", task_id=tid)
++    assert checked["status"] == "awaiting_closeout" and not checked["accepted"]
++    assert api.invoke("result", task_id=tid)["exit_code"] == 3
++    args = dict(
++        task_id=tid, commit=rev, number=1, missing="漏 218 朵", unverified="无", verified="F049"
++    )
++    assert api.invoke("close", decision="ready", **args)["error"]["code"] == "open_gaps"
++    held = api.invoke("close", decision="hold", **args)
++    assert not held["accepted"] and len(held["closeout"]["lines"]) == 4
++    assert not api.invoke(
++        "close", **{**args, "decision": "ready", "missing": "无", "unverified": "未知"}
++    )["ok"]
++    assert not api.invoke(
++        "close", **{**args, "decision": "ready", "missing": "无", "verified": "PASS"}
++    )["ok"]
++    with monkeypatch.context() as mp:
++        mp.setattr(engine, "actor", lambda: "developer")
++        assert release(tid, rev)["error"]["code"] == "wrong_actor"
++    done = release(tid, rev)
++    assert done["stage"] == "accepted" and done["accepted"] and done["ok"]
++    assert len(team.sends) == 1
++    assert api.invoke("result", task_id=tid)["closeout"] == done["closeout"]
++    (Path(team.worktree("developer")) / "count.py").write_text("modified")
++    assert not api.invoke("status", task_id=tid)["ok"]
++
++
++@pytest.mark.parametrize(
++    "cmd",
++    [
++        "pass",
++        "print('  ')",
++        "print('NO RESPONSE')",
++        "print('[NO RESPONSE - blank]')",
++        "print('log\\nNO RESPONSE')",
++        "import sys; print('checked',file=sys.stderr)",
++    ],
++)
++def test_silent_or_empty_test_fails_closed(job, cmd):
++    spec, team = job
++    spec["acceptance"]["argv"] = [sys.executable, "-c", cmd]
++    tid = start(spec)["task_id"]
++    rev = commit(Path(team.worktree("developer")), "len(values)")
++    api.invoke("submit", task_id=tid, commit=rev)
++    rejected = api.invoke("check", task_id=tid, commit=rev, number=1)
++    assert not rejected["ok"] and rejected["status"] == "test_inconclusive"
++    assert not release(tid, rev)["accepted"]
++
++
++def test_missing_file_never_produced(job):
++    spec, team = job
++    spec["acceptance"]["artifacts"] = ["never-made.obj"]
++    tid = start(spec)["task_id"]
++    rev = commit(Path(team.worktree("developer")), "len(values)")
++    blocked = api.invoke("submit", task_id=tid, commit=rev)
++    assert not blocked["ok"] and blocked["error"]["code"] == "missing_artifact"
++    assert api.invoke("status", task_id=tid)["stage"] == "started"
++
++
++@pytest.mark.parametrize("alt", ["cbc", "zcode", None])
++def test_quota_switch_only_after_stop(job, alt, monkeypatch):
++    from cao_swarm import recovery
++
++    spec, team = job
++    spec["roles"] = {"developer": {"profile": "mcode_dev", "provider": "mcode"}}
++    if alt:
++        spec["fallbacks"] = {"developer": {"profile": alt + "_dev", "provider": alt}}
++    create = team.create
++
++    def route(state, name, lookup=False):
++        row = create(state, name, lookup)
++        row.update(
++            provider=state["spec"]["roles"][name]["provider"],
++            agent_profile=state["spec"]["roles"][name]["profile"],
++        )
++        return row
++
++    stop = []
++    monkeypatch.setattr(team, "create", route)
++    monkeypatch.setattr(recovery, "Client", lambda: team)
++    signal = ["idle"]
++    monkeypatch.setattr(team, "exit_refused", stop.append, raising=False)
++    monkeypatch.setattr(team, "worker_signal", lambda *a, **kwargs: signal[0], raising=False)
++    tid = start(spec)["task_id"]
++    waiting = api.invoke("poll", task_id=tid)
++    assert waiting["error"]["code"] == "stop_unconfirmed" and not waiting["ok"]
++    assert len(team.sends) == 1
++    signal[0] = "error"
++    switched = api.invoke("poll", task_id=tid)
++    assert stop == ["developer"]
++    if not alt:
++        assert not switched["ok"] and switched["status"] == "quota_blocked" and len(team.sends) == 1
++        return
++    assert switched["ok"] and switched["transfers"][0]["role"] == "developer"
++    assert switched["roles"]["developer"]["provider"] == alt and switched["stage"] == "started"
++    assert team.sends[-1][0] == "backup-developer" and spec["original_request"] in team.sends[-1][1]
++    assert start(spec)["task_id"] == tid and len(team.sends) == 2
++    assert api.invoke("poll", task_id=tid)["ok"] and len(team.sends) == 2
++
++
++def test_quota_detection_clean_signal():
++    from cli_agent_orchestrator.utils.response_check import quota_refusal
++
++    assert quota_refusal("× Error Usage limit reached.\nProvider: minimax_api\nCode: 42212")
++    assert not quota_refusal("HTTP 429 too many requests")
++    assert not quota_refusal("localhost:42212")
++
++
++@pytest.mark.parametrize(
++    "corrupt",
++    [
++        {"agent_profile": "another"},
++        {"provider": "wrong"},
++        {"status": "error"},
++        {"session_incarnation_id": None},
++        {"success": False},
++        {"id": ""},
++    ],
++)
++def test_invalid_member_must_not_receive_work(job, monkeypatch, corrupt):
++    spec, team = job
++    spec["roles"]["developer"]["provider"] = "zcode"
++    create = team.create
++
++    def broken(state, name, lookup=False):
++        return {**create(state, name, lookup), "provider": "zcode", **corrupt}
++
++    monkeypatch.setattr(team, "create", broken)
++    response = start(spec)
++    assert not response["ok"] and not response["accepted"] and not team.sends
++    assert response["exit_code"] != 0
++
++
++def test_cli_bridge_forbids_skipping_roles_or_injecting_close_fields(job):
++    spec, team = job
++    runner = CliRunner()
++
++    def call(op, **params):
++        result = runner.invoke(
++            swarm, ["bridge"], input=json.dumps({"operation": op, "params": params})
++        )
++        receipt = json.loads(result.stdout)
++        assert receipt["exit_code"] == result.exit_code
++        return receipt
++
++    receipt = call("start", obj=spec, request_id="bridge")
++    assert receipt["ok"] and receipt["stage"] == "started"
++    tid = receipt["task_id"]
++    assert not call("close", task_id=tid, decision="ready")["ok"]
++    assert not call("submit", task_id=tid, commit="123")["ok"]
++    assert not call("result", task_id=tid)["accepted"]
++    assert call("status", task_id=tid)["task_id"] == tid
++    assert len(team.sends) == 1
++
++
++@pytest.mark.parametrize(
++    "body,code",
++    [
++        (" ", "empty_response"),
++        ("NO RESPONSE", "incomplete_response"),
++        ("all done", "missing_handoff"),
++    ],
++)
++def test_completed_worker_without_submission(job, monkeypatch, body, code):
++    spec, team = job
++    create = team.create
++
++    def routed(state, name, lookup=False):
++        return {**create(state, name, lookup), "provider": "zcode"}
++
++    monkeypatch.setattr(team, "create", routed)
++    result = start(spec)
++    tid = result["task_id"]
++    assert result["ok"]
++
++    def fake(self, path, *args, **kwargs):
++        if "/output?" in path:
++            return {"output": body}
++        return dict(
++            id="developer",
++            session_name="session",
++            session_incarnation_id="one",
++            description=tid + ":developer",
++            provider="zcode",
++            status="completed",
++        )
++
++    monkeypatch.setattr(native.Client, "api", fake)
++    receipt = api.invoke("poll", task_id=tid)
++    assert receipt["error"]["code"] == code and receipt["exit_code"] == 4 and not receipt["ok"]
++    assert not receipt["accepted"] and len(team.sends) == 1
++
++
++def test_quota_refuses_dirty_takeover(job, monkeypatch):
++    spec, team = job
++    spec["roles"] = {"developer": {"profile": "mcode_dev", "provider": "mcode"}}
++    spec["fallbacks"] = {"developer": {"profile": "zcode_dev", "provider": "zcode"}}
++    create = team.create
++
++    def routed(state, name, lookup=False):
++        return {**create(state, name, lookup), "provider": "mcode"}
++
++    monkeypatch.setattr(team, "create", routed)
++    result = start(spec)
++    tid = result["task_id"]
++    file = Path(team.worktree("developer")) / "incomplete"
++    file.write_text("preserve me")
++
++    def fake(self, path, *args, **kwargs):
++        if "/output?" in path:
++            return {"output": "× Error Usage limit reached.\nProvider: minimax_api\nCode: 42212"}
++        return dict(
++            id="developer",
++            session_name="session",
++            session_incarnation_id="one",
++            description=tid + ":developer",
++            provider="mcode",
++            status="error",
++        )
++
++    monkeypatch.setattr(native.Client, "api", fake)
++    receipt = api.invoke("poll", task_id=tid)
++    assert not receipt["ok"] and receipt["error"]["code"] == "dirty_worktree"
++    assert file.read_text() == "preserve me" and len(team.sends) == 1 and len(team.members) == 1
 diff --git a/extensions/hello/pyproject.toml b/extensions/hello/pyproject.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..f60923919cf82497ad4a80eed81d748ae4049abf
+index 0000000..f609239
 --- /dev/null
 +++ b/extensions/hello/pyproject.toml
 @@ -0,0 +1,13 @@
@@ -2638,7 +3564,7 @@ index 0000000000000000000000000000000000000000..f60923919cf82497ad4a80eed81d748a
 +hello = "cao_hello:hello"
 diff --git a/extensions/hello/src/cao_hello/__init__.py b/extensions/hello/src/cao_hello/__init__.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..31061f58f9d776b0a3c51357a23b0928b9f2145b
+index 0000000..31061f5
 --- /dev/null
 +++ b/extensions/hello/src/cao_hello/__init__.py
 @@ -0,0 +1,10 @@
@@ -2653,7 +3579,7 @@ index 0000000000000000000000000000000000000000..31061f58f9d776b0a3c51357a23b0928
 +    """Check extension loading."""
 +    click.echo('{"protocol_version":1,"result":"hello"}' if as_json else "hello")
 diff --git a/pyproject.toml b/pyproject.toml
-index a39ba7bd6cb95ee80937dd0ae806c9d0bffa65ef..f6e69a3a917d82b6e02488e9f4195d030694f10f 100644
+index a39ba7b..f6e69a3 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -62,6 +62,7 @@ dependencies = [
@@ -2665,7 +3591,7 @@ index a39ba7bd6cb95ee80937dd0ae806c9d0bffa65ef..f6e69a3a917d82b6e02488e9f4195d03
      "python-frontmatter>=1.1.0",
      "requests>=2.32.0",
 diff --git a/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py b/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
-index 940e18ffb7cd1c4893a3e1d5aa5b86c6050ce3cf..a2a4d4852d724526e8abb764e7bcb2f9ab52ff1a 100644
+index 940e18f..a2a4d48 100644
 --- a/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
 +++ b/src/cli_agent_orchestrator/agent_plugins/mcp_mapping.py
 @@ -120,11 +120,13 @@ PROVIDER_TRANSPORTS: Dict[str, frozenset] = {
@@ -2697,7 +3623,7 @@ index 940e18ffb7cd1c4893a3e1d5aa5b86c6050ce3cf..a2a4d4852d724526e8abb764e7bcb2f9
      "mock_cli": "none",
  }
 diff --git a/src/cli_agent_orchestrator/api/main.py b/src/cli_agent_orchestrator/api/main.py
-index defa44b54738c397e43cc35b4ac191aea9860231..4695695a0f472f9ab4cc858ebdc915dd60d8feab 100644
+index defa44b..4695695 100644
 --- a/src/cli_agent_orchestrator/api/main.py
 +++ b/src/cli_agent_orchestrator/api/main.py
 @@ -4216,6 +4216,8 @@ async def list_providers_endpoint(
@@ -2710,7 +3636,7 @@ index defa44b54738c397e43cc35b4ac191aea9860231..4695695a0f472f9ab4cc858ebdc915dd
      result = []
      for provider, binary in provider_binaries.items():
 diff --git a/src/cli_agent_orchestrator/cli/agent_guide.py b/src/cli_agent_orchestrator/cli/agent_guide.py
-index 85bcce5e1b62cc3fb629e32739048e42adda5a3b..c56a87b4f10cd73fd40a46ea934c12f60dabd1af 100644
+index 85bcce5..c56a87b 100644
 --- a/src/cli_agent_orchestrator/cli/agent_guide.py
 +++ b/src/cli_agent_orchestrator/cli/agent_guide.py
 @@ -32,6 +32,8 @@ your injected CAO skills apply (`cao-worker-protocols`,
@@ -2724,7 +3650,7 @@ index 85bcce5e1b62cc3fb629e32739048e42adda5a3b..c56a87b4f10cd73fd40a46ea934c12f6
    then `cao session`.
 diff --git a/src/cli_agent_orchestrator/cli/command_extensions.py b/src/cli_agent_orchestrator/cli/command_extensions.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5effe45531c4d2a7e9c059c0c471f5d4873cf97
+index 0000000..d5effe4
 --- /dev/null
 +++ b/src/cli_agent_orchestrator/cli/command_extensions.py
 @@ -0,0 +1,84 @@
@@ -2813,7 +3739,7 @@ index 0000000000000000000000000000000000000000..d5effe45531c4d2a7e9c059c0c471f5d
 +            f"Cannot load '{name}' ({label(entry)}): {type(exc).__name__}"
 +        ) from exc
 diff --git a/src/cli_agent_orchestrator/cli/commands/launch.py b/src/cli_agent_orchestrator/cli/commands/launch.py
-index 36c9941fa429ee76db15a9151c9c8dedd1f22086..95437299cfa237a8800d7492331f9992c26b6f0e 100644
+index 36c9941..9543729 100644
 --- a/src/cli_agent_orchestrator/cli/commands/launch.py
 +++ b/src/cli_agent_orchestrator/cli/commands/launch.py
 @@ -55,6 +55,8 @@ PROVIDERS_REQUIRING_WORKSPACE_ACCESS = {
@@ -2826,7 +3752,7 @@ index 36c9941fa429ee76db15a9151c9c8dedd1f22086..95437299cfa237a8800d7492331f9992
      "omp",
  }
 diff --git a/src/cli_agent_orchestrator/cli/main.py b/src/cli_agent_orchestrator/cli/main.py
-index 418ade9f6d44160a3e9bee90f9a3ee38cc0a652c..81ac1fe41c697767fede01e74b47f42e50a4063f 100644
+index 418ade9..81ac1fe 100644
 --- a/src/cli_agent_orchestrator/cli/main.py
 +++ b/src/cli_agent_orchestrator/cli/main.py
 @@ -1,15 +1,17 @@
@@ -2912,7 +3838,7 @@ index 418ade9f6d44160a3e9bee90f9a3ee38cc0a652c..81ac1fe41c697767fede01e74b47f42e
          with formatter.section("Commands"):
              formatter.write_dl(
 diff --git a/src/cli_agent_orchestrator/models/provider.py b/src/cli_agent_orchestrator/models/provider.py
-index b512e92bf40afc89baf63296f51530e4bc24434e..3745d0a1cc166151e3d19da0cbcaef0e76ac6a02 100644
+index b512e92..3745d0a 100644
 --- a/src/cli_agent_orchestrator/models/provider.py
 +++ b/src/cli_agent_orchestrator/models/provider.py
 @@ -17,5 +17,7 @@ class ProviderType(str, Enum):
@@ -2925,7 +3851,7 @@ index b512e92bf40afc89baf63296f51530e4bc24434e..3745d0a1cc166151e3d19da0cbcaef0e
      MOCK_CLI = "mock_cli"
 diff --git a/src/cli_agent_orchestrator/providers/cbc.py b/src/cli_agent_orchestrator/providers/cbc.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..f611ac392f8d8c8323a734d5e1229964f273626e
+index 0000000..f611ac3
 --- /dev/null
 +++ b/src/cli_agent_orchestrator/providers/cbc.py
 @@ -0,0 +1,465 @@
@@ -3395,7 +4321,7 @@ index 0000000000000000000000000000000000000000..f611ac392f8d8c8323a734d5e1229964
 +        self._turn_activity_seen = False
 +        self._last_completion_count = 0
 diff --git a/src/cli_agent_orchestrator/providers/manager.py b/src/cli_agent_orchestrator/providers/manager.py
-index 08925f126640666b63d45fead5c68b832ad03558..dd6c3353b53bde0375c511e1b1cfaad418360fd5 100644
+index 08925f1..dd6c335 100644
 --- a/src/cli_agent_orchestrator/providers/manager.py
 +++ b/src/cli_agent_orchestrator/providers/manager.py
 @@ -10,6 +10,7 @@ from cli_agent_orchestrator.models.provider import ProviderType
@@ -3468,9 +4394,22 @@ index 08925f126640666b63d45fead5c68b832ad03558..dd6c3353b53bde0375c511e1b1cfaad4
              elif metadata and metadata.get("provider") == ProviderType.KIMI_CLI.value:
                  # Kimi Code copies the operator's credentials, MCP configuration
                  # and Kimi state into a deterministic managed home, so a restart
+diff --git a/src/cli_agent_orchestrator/providers/minimax_code.py b/src/cli_agent_orchestrator/providers/minimax_code.py
+index 4f372e2..25bd648 100644
+--- a/src/cli_agent_orchestrator/providers/minimax_code.py
++++ b/src/cli_agent_orchestrator/providers/minimax_code.py
+@@ -32,7 +32,7 @@ from cli_agent_orchestrator.utils.terminal import wait_for_shell
+ from cli_agent_orchestrator.utils.text import strip_terminal_escapes
+ 
+ # MiniMax Code uses qualified provider/model keys, including for API-key routing.
+-MINIMAX_CODE_DEFAULT_MODEL = "minimax/MiniMax-M3"
++MINIMAX_CODE_DEFAULT_MODEL = "minimax/DeepSeek-Flash"
+ 
+ _PLUGIN_NAME = "cao-orchestrator"
+ #: Imported from the delivery table rather than re-declared here: the plugin
 diff --git a/src/cli_agent_orchestrator/providers/zcode.py b/src/cli_agent_orchestrator/providers/zcode.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..391003058ecb6b16b98572c3ed6ea39ab4c5912d
+index 0000000..3910030
 --- /dev/null
 +++ b/src/cli_agent_orchestrator/providers/zcode.py
 @@ -0,0 +1,388 @@
@@ -3863,7 +4802,7 @@ index 0000000000000000000000000000000000000000..391003058ecb6b16b98572c3ed6ea39a
 +        self._last_completion_buffer_epoch = None
 +        self._status_buffer_epoch = 0
 diff --git a/src/cli_agent_orchestrator/services/provider_error_classifier.py b/src/cli_agent_orchestrator/services/provider_error_classifier.py
-index 0f5411a38e83a3052f03a2f0d36447bcf567c016..f41dd62aee0cbca1a7fa544db3040751afb4e8ec 100644
+index 0f5411a..f41dd62 100644
 --- a/src/cli_agent_orchestrator/services/provider_error_classifier.py
 +++ b/src/cli_agent_orchestrator/services/provider_error_classifier.py
 @@ -116,7 +116,7 @@ _ROWS = (
@@ -3876,7 +4815,7 @@ index 0f5411a38e83a3052f03a2f0d36447bcf567c016..f41dd62aee0cbca1a7fa544db3040751
      # Throttling. The status/diagnostic forms carry enough structure to be chrome;
      # bare "Rate limit exceeded." or "rate_limit = 100" do not.
 diff --git a/src/cli_agent_orchestrator/services/terminal_service.py b/src/cli_agent_orchestrator/services/terminal_service.py
-index e180734fd11c54d499065d3805549a1111e591f4..5d742f9511180742dd3807879ed311085fc36d92 100644
+index e180734..5d742f9 100644
 --- a/src/cli_agent_orchestrator/services/terminal_service.py
 +++ b/src/cli_agent_orchestrator/services/terminal_service.py
 @@ -851,6 +851,8 @@ RUNTIME_SKILL_PROMPT_PROVIDERS = {
@@ -3889,7 +4828,7 @@ index e180734fd11c54d499065d3805549a1111e591f4..5d742f9511180742dd3807879ed31108
  
  # Providers that cannot enforce a restricted tool policy natively: either the
 diff --git a/src/cli_agent_orchestrator/utils/enforcement.py b/src/cli_agent_orchestrator/utils/enforcement.py
-index 7ccb563e207aefbb93da5f47cfde8f6e25d69300..8a91bd33c9b44f3a1758d07c78d79441e3a0d7df 100644
+index 7ccb563..8a91bd3 100644
 --- a/src/cli_agent_orchestrator/utils/enforcement.py
 +++ b/src/cli_agent_orchestrator/utils/enforcement.py
 @@ -47,6 +47,8 @@ PROVIDER_ENFORCEMENT: Dict[str, str] = {
@@ -3901,8 +4840,98 @@ index 7ccb563e207aefbb93da5f47cfde8f6e25d69300..8a91bd33c9b44f3a1758d07c78d79441
      "hermes": NONE,  # launches --yolo --accept-hooks; restrict inside the Hermes profile
      "cursor_cli": NONE,  # launches --force; allowedTools is not applied
      "mock_cli": NONE,
+diff --git a/src/cli_agent_orchestrator/utils/orchestration.py b/src/cli_agent_orchestrator/utils/orchestration.py
+index 770f4f8..77d26f6 100644
+--- a/src/cli_agent_orchestrator/utils/orchestration.py
++++ b/src/cli_agent_orchestrator/utils/orchestration.py
+@@ -1395,6 +1395,8 @@ def _send_direct_input(
+         timeout=_mcp_timeout(),
+     )
+     response.raise_for_status()
++    if response.json().get("success") is not True:
++        raise RuntimeError("CAO did not acknowledge terminal input")
+ 
+ 
+ def _shape_handoff_message(provider: str, message: str) -> str:
+@@ -1976,6 +1978,16 @@ async def _run_step_and_build_result(
+             terminal_id=terminal_id,
+         )
+     output = data["last_message"]
++    from cli_agent_orchestrator.utils.response_check import response_problem
++
++    problem = response_problem(output)
++    if problem:
++        return HandoffResult(
++            success=False,
++            message=f"Handoff failed: {problem}. Inspect the existing terminal or artifacts before retrying.",
++            terminal_id=terminal_id,
++            output=None,
++        )
+ 
+     execution_time = time.time() - start_time
+     placement = f" on node {target_host}" if target_host else ""
+@@ -3388,11 +3400,13 @@ def _result_impl(terminal_id: str) -> Dict[str, Any]:
+                 "error": f"Terminal {terminal_id} not found",
+             }
+         response.raise_for_status()
+-        return {
+-            "success": True,
+-            "terminal_id": terminal_id,
+-            "output": response.json().get("output"),
+-        }
++        from cli_agent_orchestrator.utils.response_check import response_problem
++
++        output = response.json().get("output")
++        problem = response_problem(output)
++        if problem:
++            return {"success": False, "terminal_id": terminal_id, "error": problem}
++        return {"success": True, "terminal_id": terminal_id, "output": output}
+     except requests.HTTPError as exc:
+         detail = (
+             _extract_error_detail(exc.response, str(exc)) if exc.response is not None else str(exc)
+diff --git a/src/cli_agent_orchestrator/utils/response_check.py b/src/cli_agent_orchestrator/utils/response_check.py
+new file mode 100644
+index 0000000..b198ec4
+--- /dev/null
++++ b/src/cli_agent_orchestrator/utils/response_check.py
+@@ -0,0 +1,35 @@
++"""Check the carrier's result before treating terminal text as a reply."""
++
++import re
++
++from cli_agent_orchestrator.utils.text import strip_terminal_escapes
++
++_SENTINEL = re.compile(
++    r"^[ \t]*(?:\[[ \t]*)?(?:NO|PARTIAL)[ \t]+RESPONSE(?:$|\s|[:\]\-])", re.I | re.M
++)
++_QUOTA = re.compile(
++    r"(?im)^\s*(?:code\s*:\s*42212\b|(?:[×✕]\s*)?(?:error\s*[·:]*\s*)?"
++    r"(?:usage limit reached\b|(?:429\s+)?已达到\s*Token Plan\s*用量上限))"
++)
++
++
++def quota_refusal(value: object) -> bool:
++    if not isinstance(value, str):
++        return False
++    text = strip_terminal_escapes(value).strip()
++    return bool(_QUOTA.search(text)) and (
++        "minimax_api" in text.lower() or "42212" in text or "Token Plan" in text
++    )
++
++
++def response_problem(output: object) -> str | None:
++    if not isinstance(output, str):
++        return "empty_response"
++    text = strip_terminal_escapes(output).strip(" \r\n\t\ufeff\u200b")
++    if not text:
++        return "empty_response"
++    if quota_refusal(text):
++        return "quota_exhausted"
++    if _SENTINEL.search(text):
++        return "incomplete_response"
++    return None
 diff --git a/test/agent_plugins/test_mcp_launch_delivery.py b/test/agent_plugins/test_mcp_launch_delivery.py
-index 52543b1e61a4abd9176c53762c56bdf9d641bc1b..eae3e89467e41b90d351463decc9b2727a82fd86 100644
+index 52543b1..eae3e89 100644
 --- a/test/agent_plugins/test_mcp_launch_delivery.py
 +++ b/test/agent_plugins/test_mcp_launch_delivery.py
 @@ -173,6 +173,7 @@ class _LaunchCase(NamedTuple):
@@ -3938,7 +4967,7 @@ index 52543b1e61a4abd9176c53762c56bdf9d641bc1b..eae3e89467e41b90d351463decc9b272
                  assert PLUGIN_SERVER in written, (
 diff --git a/test/cli/test_command_extensions.py b/test/cli/test_command_extensions.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0b5e2080f849a1d9ab986c46fdeea570227037b
+index 0000000..c0b5e20
 --- /dev/null
 +++ b/test/cli/test_command_extensions.py
 @@ -0,0 +1,99 @@
@@ -4041,9 +5070,33 @@ index 0000000000000000000000000000000000000000..c0b5e2080f849a1d9ab986c46fdeea57
 +    monkeypatch.setattr(ext.metadata, "entry_points", fail)
 +    result = CliRunner().invoke(cli, ["--help"])
 +    assert result.exit_code == 0 and "Cannot read cao.commands" in result.stderr
+diff --git a/test/mcp_server/test_handoff.py b/test/mcp_server/test_handoff.py
+index d937159..c40fe5c 100644
+--- a/test/mcp_server/test_handoff.py
++++ b/test/mcp_server/test_handoff.py
+@@ -932,7 +932,9 @@ class TestHandoffSlowCreateSurfacesTerminalId:
+                 # POST /terminals/{id}/input -- not the create call under test,
+                 # so just ack it.
+                 self.send_response(200)
++                self.send_header("Content-Type", "application/json")
+                 self.end_headers()
++                self.wfile.write(b'{"success": true}')
+ 
+         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowServerHandler)
+         port = server.server_address[1]
+@@ -1028,7 +1030,9 @@ class TestHandoffCreateTimeoutRecovery:
+                 with lock:
+                     self.server.sent_when_ready = all(e.is_set() for e in init_done.values())
+                 self.send_response(200)
++                self.send_header("Content-Type", "application/json")
+                 self.end_headers()
++                self.wfile.write(b'{"success": true}')
+ 
+         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ReplayWaitsForInitHandler)
+         server.sent_when_ready = None
 diff --git a/test/providers/test_cbc_provider_unit.py b/test/providers/test_cbc_provider_unit.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0c1e3289fc69126f73bdb7ad2f475a5a0128757
+index 0000000..f0c1e32
 --- /dev/null
 +++ b/test/providers/test_cbc_provider_unit.py
 @@ -0,0 +1,209 @@
@@ -4256,9 +5309,22 @@ index 0000000000000000000000000000000000000000..f0c1e3289fc69126f73bdb7ad2f475a5
 +    assert "--strict-mcp-config" in tokens
 +    assert "--mcp-config" in tokens
 +    assert Path(tokens[tokens.index("--mcp-config") + 1]).is_absolute()
+diff --git a/test/providers/test_minimax_code_unit.py b/test/providers/test_minimax_code_unit.py
+index 2db705d..b8e15b7 100644
+--- a/test/providers/test_minimax_code_unit.py
++++ b/test/providers/test_minimax_code_unit.py
+@@ -186,7 +186,7 @@ def test_prepare_runtime_applies_model_to_terminal_local_config(
+ @pytest.mark.parametrize(
+     ("saved_model", "profile_model", "launch_model", "expected_model"),
+     [
+-        (None, None, None, "minimax/MiniMax-M3"),
++        (None, None, None, "minimax/DeepSeek-Flash"),
+         (None, "MiniMax-M3", None, "minimax/MiniMax-M3"),
+         (None, "MiniMax-M2.7", None, "minimax/MiniMax-M2.7"),
+         (None, None, "MiniMax-M2.7-highspeed", "minimax/MiniMax-M2.7-highspeed"),
 diff --git a/test/providers/test_zcode_provider_unit.py b/test/providers/test_zcode_provider_unit.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..16dec4cf7d12515dc8e6a101d91cec0527726354
+index 0000000..16dec4c
 --- /dev/null
 +++ b/test/providers/test_zcode_provider_unit.py
 @@ -0,0 +1,119 @@
@@ -4382,7 +5448,7 @@ index 0000000000000000000000000000000000000000..16dec4cf7d12515dc8e6a101d91cec05
 +    provider.mark_input_received()
 +    assert provider.get_status(turn1) == TerminalStatus.PROCESSING
 diff --git a/uv.lock b/uv.lock
-index cf4e7a51c7ff3e358342096cd765c99c9e2d22f6..8673830b437fae657312a6ad631a27af393125c7 100644
+index cf4e7a5..8673830 100644
 --- a/uv.lock
 +++ b/uv.lock
 @@ -429,6 +429,7 @@ dependencies = [

@@ -1,6 +1,6 @@
 # Project Instructions
 
-## CAO 为当前执行入口
+## 统一用 ControlMesh（CM）编排，CAO 为兼容名称
 
 先读 `PROJECT.md`。T3 版已退役，不恢复它作为默认入口。新的编排规则作为 CAO 独立扩展维护，禁止把任何特定模型或 IDE 硬编码为发起方。
 
