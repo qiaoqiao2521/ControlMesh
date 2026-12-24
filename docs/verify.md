@@ -1,20 +1,20 @@
 # 核验已有结果
 
-`cm verify` 在 T3 执行后检查已有文件和显式检查命令，不再次启动 Agent，也不重新执行生成任务。当前要求 Linux、Python 3.11+ 和 Git。主 Agent 选择能观察实际要求的检查，并按已有授权处理结果。
+独立验证工具 `controlmesh verify` 检查已有文件和显式检查命令，不再次启动 Agent，也不重新执行生成任务。当前要求 Linux、Python 3.11+ 和 Git。主 Agent 选择能观察实际要求的检查，并按已有授权处理结果。
 
 ## 一次验收
 
 先创建私有报告父目录，替换下面的项目、检查与产物路径：
 
 ```sh
-cm verify --cwd /absolute/project \
+controlmesh verify --cwd /absolute/project \
   --report /absolute/private-output/verify-001.json \
   --verify 'python3 check_result.py' \
   --artifact result.txt \
   --timeout 900
 ```
 
-未安装 Python 包时，从 CM checkout 使用 `python3 -B -S -m controlmesh.verify` 替代 `cm verify`。`--verify`、`--artifact` 都可重复；每次使用新报告路径，执行检查和观察状态共用超时预算。`--cwd` 是实际检查工作目录。
+未安装 Python 包时，从 CM checkout 使用 `python3 -B -S -m controlmesh verify` 替代 `controlmesh verify`。`--verify`、`--artifact` 都可重复；每次使用新报告路径，执行检查和观察状态共用超时预算。`--cwd` 是实际检查工作目录。
 
 检查字符串解析为 argv，以 `shell=False` 执行，不自动展开管道、重定向或变量。仅传入已明确选择、可信的检查命令；确需 shell 时显式指定并正确引用。工具沿用调用方权限，产物清单不是沙箱。
 
@@ -29,14 +29,14 @@ cm verify --cwd /absolute/project \
 | `timed_out` | 124 | 本次检查和观察超过预算 |
 | `interrupted` | 128 + signal | 本次验收被中断，需读取已有结果后接续 |
 
-只找到文件或收到 T3 的完成回复仍然是未验收。检查报告的 `verification`、`artifacts`、`source` 和按需生成的 `delivery`；`next_action` 是建议，不是额外批准或自动重试。
+只找到文件或收到 Agent 的完成回复仍然是未验收。检查报告的 `verification`、`artifacts`、`source` 和按需生成的 `delivery`；`next_action` 是建议，不是额外批准或自动重试。
 
 ## 证明代码已到远端
 
 在需要核对交付的那次验收中增加：
 
 ```sh
-cm verify --cwd /absolute/project \
+controlmesh verify --cwd /absolute/project \
   --report /absolute/private-output/delivery-001.json \
   --verify 'python3 check_result.py' \
   --artifact result.txt \

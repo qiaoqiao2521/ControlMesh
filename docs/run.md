@@ -1,15 +1,15 @@
 # 兼容工具：一次外部命令执行
 
-默认产品为 T3 Code。已有产物直接使用 [cm verify](verify.md)；只有明确需要运行独立外部命令时才使用本页的 `cm run`，不要用它包住 T3 线程或为了取得验收报告重新调用模型。
+当前编排入口为 CAO。已有产物直接使用 [独立验收](verify.md)；只有明确需要运行独立外部命令时才使用本页的 `controlmesh run`，不要用它包住 CAO 会话或为了取得验收报告重新调用模型。
 
-`cm run` 执行调用方明确给出的命令，然后运行已有检查、核对产物，写出一份 JSON 报告。它用于把“已调用”与“已验收”分开，让主 Agent 看清下一步能做什么。
+`controlmesh run` 执行调用方明确给出的命令，然后运行已有检查、核对产物，写出一份 JSON 报告。它用于把“已调用”与“已验收”分开，让主 Agent 看清下一步能做什么。
 
-当前 `cm run` 只支持 Linux，使用系统进程回收能力清理本轮子进程。其他平台在启动命令前拒绝。`cm-workflow` 与 `cm-closeout` 保留各自的支持范围。
+当前 `controlmesh run` 只支持 Linux，使用系统进程回收能力清理本轮子进程。其他平台在启动命令前拒绝。`cm-workflow` 与 `cm-closeout` 保留各自的支持范围。
 
 ## 命令
 
 ```sh
-cm run --cwd /absolute/project \
+controlmesh run --cwd /absolute/project \
   --task task.md \
   --report /absolute/private-output/run-001.json \
   --verify 'python3 check_result.py' \
@@ -18,7 +18,7 @@ cm run --cwd /absolute/project \
   -- YOUR_EXISTING_COMMAND ARGUMENTS
 ```
 
-从源码目录可用 `python3 -S -m controlmesh run` 替代 `cm run`。现有 CLI 的登录、模型、权限和任务参数由调用方决定；不用再安装一个 Agent 平台。
+从源码目录可用 `python3 -S -m controlmesh run` 替代 `controlmesh run`。现有 CLI 的登录、模型、权限和任务参数由调用方决定；不用再安装一个 Agent 平台。
 
 | 参数 | 含义 |
 | --- | --- |
@@ -37,7 +37,7 @@ cm run --cwd /absolute/project \
 
 ## 无需模型的完整例子
 
-先按 [安装说明](installation.md) 安装，以下例子只在新建的临时目录写文件：
+先在独立环境安装本仓库 Python 包，或在源码根目录用 `python3 -B -S -m controlmesh run` 替换下方命令；不需要安装 CAO 扩展。以下例子只在新建的临时目录写文件：
 
 ```sh
 demo_dir=$(mktemp -d)
@@ -54,7 +54,7 @@ from pathlib import Path
 assert Path('result.txt').read_text(encoding='utf-8') == '4'
 CHECK
 
-cm run --cwd "$demo_dir" \
+controlmesh run --cwd "$demo_dir" \
   --task "$demo_dir/task.md" \
   --report "$demo_dir/run-001.json" \
   --verify 'python3 check.py' \
@@ -96,4 +96,4 @@ cm run --cwd "$demo_dir" \
 
 每次运行在报告旁创建独立日志目录，目录权限为 0700，日志为 0600，报告原子发布。报告包含绝对工作目录身份，日志可能包含工具输出；两者均用于本机私有记录，请放在私有运行目录或临时目录，不直接公开或提交到 Git。
 
-`cm run` 自身是前台的一次执行。T3 线程使用 T3 的原生生命周期和状态；外部作业沿用明确选定的宿主机制。旧 Codex callback 已 [退出源码](retired-components.md)。通知或等待失败不重跑已执行任务，接续前读取原任务和实际产物。
+`controlmesh run` 自身是前台的一次执行。CAO 会话使用 CAO 的原生生命周期和状态；外部作业沿用明确选定的宿主机制。旧 Codex callback 已 [退出源码](retired-components.md)。通知或等待失败不重跑已执行任务，接续前读取原任务和实际产物。
